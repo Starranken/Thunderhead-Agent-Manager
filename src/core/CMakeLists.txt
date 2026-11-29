@@ -1,0 +1,20 @@
+# thunderhead_core: the engine. Depends on QtCore only, never on the GUI,
+# so it can later run headless behind the remote gateway.
+
+configure_file(BuildInfo.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/core/BuildInfo.h" @ONLY)
+
+add_library(thunderhead_core STATIC
+    AppInfo.h
+    AppInfo.cpp
+)
+
+target_include_directories(thunderhead_core
+    PUBLIC
+        "${PROJECT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_BINARY_DIR}/generated"
+)
+
+target_link_libraries(thunderhead_core
+    PUBLIC Qt6::Core
+    PRIVATE thunderhead_warnings
+)
