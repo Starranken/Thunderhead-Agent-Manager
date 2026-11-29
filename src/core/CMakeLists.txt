@@ -1,4 +1,4 @@
-# thunderhead_core: the engine. Depends on QtCore and QtSql, never on the GUI,
+# thunderhead_core: the engine. Depends on QtCore, QtSql and QtNetwork, never on the GUI,
 # so it can later run headless behind the remote gateway.
 
 configure_file(BuildInfo.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/core/BuildInfo.h" @ONLY)
@@ -20,10 +20,23 @@ add_library(thunderhead_core STATIC
     persistence/JsonCodec.cpp
     persistence/WorkspaceStore.h
     persistence/WorkspaceStore.cpp
+    providers/ChatProvider.h
+    providers/ChatProvider.cpp
+    providers/ChatTypes.h
+    providers/OpenAICompatibleProvider.h
+    providers/OpenAICompatibleProvider.cpp
     providers/ProviderRegistry.h
     providers/ProviderRegistry.cpp
     runtime/ActivityMonitor.h
     runtime/ActivityMonitor.cpp
+    runtime/AgentRun.h
+    runtime/AgentRun.cpp
+    runtime/ClaudeCodeRun.h
+    runtime/ClaudeCodeRun.cpp
+    runtime/RuntimeManager.h
+    runtime/RuntimeManager.cpp
+    runtime/TaskRun.h
+    runtime/TaskRun.cpp
     safety/Action.h
     safety/ApprovalQueue.h
     safety/ApprovalQueue.cpp
@@ -33,6 +46,8 @@ add_library(thunderhead_core STATIC
     secrets/SecretStore.cpp
     spending/SpendLedger.h
     spending/SpendLedger.cpp
+    tools/ToolRuntime.h
+    tools/ToolRuntime.cpp
 )
 
 if(THUNDERHEAD_USE_QTKEYCHAIN)
@@ -50,6 +65,6 @@ target_include_directories(thunderhead_core
 )
 
 target_link_libraries(thunderhead_core
-    PUBLIC Qt6::Core Qt6::Sql
+    PUBLIC Qt6::Core Qt6::Sql Qt6::Network
     PRIVATE thunderhead_warnings
 )

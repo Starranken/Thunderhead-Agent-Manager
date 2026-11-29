@@ -2,6 +2,7 @@
 
 #include "core/model/Workspace.h"
 #include "core/runtime/ActivityMonitor.h"
+#include "core/runtime/RuntimeManager.h"
 
 #include <QElapsedTimer>
 #include <QGraphicsScene>
@@ -30,6 +31,8 @@ public:
 
     // Either may be null. The scene does not own them.
     void setWorkspace(core::Workspace* workspace, core::ActivityMonitor* monitor);
+    // Enables "Stop Working" on agents. May be null.
+    void setRuntime(core::RuntimeManager* runtime) { m_runtime = runtime; }
     core::Workspace* workspace() const { return m_workspace; }
 
     RoomItem* roomItem(const QString& roomId) const { return m_rooms.value(roomId); }
@@ -61,6 +64,8 @@ signals:
     void boardRequested(const QString& roomId);
     void inspectRequested(const QString& agentId);
     void thunderheadClicked();
+    void editAgentRequested(const QString& agentId);
+    void newAgentRequested(const QString& roomId);
 
 protected:
     void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
@@ -101,6 +106,7 @@ private:
 
     QPointer<core::Workspace> m_workspace;
     QPointer<core::ActivityMonitor> m_monitor;
+    QPointer<core::RuntimeManager> m_runtime;
     QList<QMetaObject::Connection> m_connections;
 
     QHash<QString, RoomItem*> m_rooms;

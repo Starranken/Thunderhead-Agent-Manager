@@ -13,7 +13,7 @@ pixel-art world.
 
 **Status:** early development. M0–M3 are done: the skeleton, the data model and saving, the
 pixel-art world, and the safety core (permissions, approvals, spending, secure API keys). M4
-(providers and agent tools) is next. See
+(agents working on tasks with Ollama, PolyStrata and Claude Code) is in progress. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Platforms: Windows and Linux first; macOS later.

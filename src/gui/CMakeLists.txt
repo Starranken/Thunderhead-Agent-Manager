@@ -8,6 +8,8 @@ add_library(thunderhead_gui STATIC
     WorldView.cpp
     PlaceholderPanel.h
     PlaceholderPanel.cpp
+    dialogs/AgentDialog.h
+    dialogs/AgentDialog.cpp
     dialogs/ProviderSettingsDialog.h
     dialogs/ProviderSettingsDialog.cpp
     panels/AgentInspector.h

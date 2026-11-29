@@ -1,6 +1,7 @@
 #include "gui/panels/ProjectBoardWidget.h"
 
 #include "core/model/Workspace.h"
+#include "core/runtime/RuntimeManager.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -135,6 +136,11 @@ void ProjectBoardWidget::setWorkspace(core::Workspace* workspace)
     rebuildRoomList();
 }
 
+void ProjectBoardWidget::setRuntime(core::RuntimeManager* runtime)
+{
+    m_runtime = runtime;
+}
+
 void ProjectBoardWidget::showRoom(const QString& roomId)
 {
     const int index = m_roomPicker->findData(roomId);
@@ -264,6 +270,26 @@ void ProjectBoardWidget::showCardMenu(QListWidget* column, const QPoint& pos)
         return;
 
     QMenu menu(this);
+    if (m_runtime) {
+        const core::Agent* assignee = m_workspace->agent(task->assigneeId);
+        if (assignee && m_runtime->runningTask(assignee->id) == taskId) {
+            const QString agentId = assignee->id;
+            menu.addAction(tr("Stop %1").arg(assignee->name), this, [this, agentId] {
+                if (m_runtime)
+                    m_runtime->stopAgent(agentId);
+            });
+        } else {
+            QAction* run = menu.addAction(assignee ? tr("Run with %1").arg(assignee->name)
+                                                   : tr("Run (assign an agent first)"),
+                this, [this, taskId] {
+                    QString error;
+                    if (m_runtime && !m_runtime->startTask(taskId, &error))
+                        QMessageBox::warning(this, tr("Run Task"), error);
+                });
+            run->setEnabled(assignee != nullptr);
+        }
+        menu.addSeparator();
+    }
     menu.addAction(tr("Edit..."), this, [this, taskId] { editTask(taskId); });
 
     QMenu* move = menu.addMenu(tr("Move To"));

@@ -27,6 +27,9 @@ public:
     // Non-interactive versions of the buttons, used by tests.
     bool saveApiKey(const QString& providerId, const QString& key);
     bool removeApiKey(const QString& providerId);
+    // Checks the provider answers: lists its models, or runs `claude --version`.
+    // Returns a message for people; *ok tells whether it worked.
+    QString testConnection(const QString& providerId, bool* ok);
 
     QTableWidget* table() const { return m_table; }
 
@@ -52,6 +55,7 @@ private:
     QPushButton* m_removeButton = nullptr;
     QPushButton* m_keyButton = nullptr;
     QPushButton* m_removeKeyButton = nullptr;
+    QPushButton* m_testButton = nullptr;
     QLabel* m_storeLabel = nullptr;
 };
 
