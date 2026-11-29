@@ -12,12 +12,16 @@ add_library(thunderhead_core STATIC
     model/Entities.cpp
     model/ExampleWorkspace.h
     model/ExampleWorkspace.cpp
+    model/Topology.h
+    model/Topology.cpp
     model/Workspace.h
     model/Workspace.cpp
     persistence/JsonCodec.h
     persistence/JsonCodec.cpp
     persistence/WorkspaceStore.h
     persistence/WorkspaceStore.cpp
+    runtime/ActivityMonitor.h
+    runtime/ActivityMonitor.cpp
 )
 
 target_include_directories(thunderhead_core

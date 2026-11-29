@@ -105,7 +105,11 @@ reacts to the core's signals. That boundary is where the later remote API attach
 | **LedgerEntry** | provider, agent, project, tokens in/out, cost, or usage units | Feeds the spending views. |
 
 **Agent states** drive the animations: `idle`, `walking`, `thinking`, `working` (running a
-tool), `communicating`, `queued` (waiting for a busy provider), `waiting_approval`, `error`.
+tool), `communicating`, `queued` (waiting for a busy provider), `waiting_approval`, `error`. They
+are runtime-only and live in `core::ActivityMonitor`, together with each agent's recent output
+(capped at 500 lines) and hallway traffic events. Agent runtimes (M4) and the message bus (M5)
+report to it; the world view and the inspector listen. The Thunderhead's own state is reported
+under the id `thunderhead`.
 
 ## 5. The Thunderhead
 
@@ -350,20 +354,29 @@ Details (implemented in M1, `src/core/persistence/WorkspaceStore`):
 | Component | Qt building blocks | Purpose |
 |---|---|---|
 | `MainWindow` | `QMainWindow` with dock widgets | Layout: world in the centre, docks around it |
-| `WorldView` | `QGraphicsView` + `QGraphicsScene` | Pan and zoom the world; nearest-neighbour scaling for crisp pixels |
-| `RoomItem` | `QGraphicsObject` | Tiled floor, walls, desks, the board object, label; drag to rearrange |
-| `HallwayItem` | `QGraphicsObject` | Corridor tiles; animated packets (a timer-driven particle list) |
-| `AgentSprite` | `QGraphicsObject` + sprite-sheet animator | One animation per state; walks hallway paths when moving rooms; click to inspect |
-| `ProjectBoardWidget` | `QWidget` with columns of cards | Kanban board; opens from a room or the board object |
-| `AgentInspector` | dock | Current task, state, live output stream, tool calls and results, permissions, errors |
-| `ThunderheadChat` | dock | Chat with the Thunderhead, with inline approval cards |
-| `ApprovalPanel` | dock + tray notifications | Pending approvals |
-| `SpendingView` | dock or dialog | Central total plus tabs per provider, per project, and per agent |
+| `WorldView` | `QGraphicsView` | Pan by dragging empty space, stepped zoom with the wheel, nearest-neighbour scaling for crisp pixels |
+| `WorldScene` | `QGraphicsScene` | Keeps one item per room, hallway and agent in step with the workspace and the activity monitor; runs the ~30 fps animation clock; right-click menus |
+| `RoomItem` | `QGraphicsObject` | Tiled floor, walls with doorways, name plate, the project board with a sticky note per task; drag to move (snaps to tiles, saved to the model) |
+| `HallwayItem` | `QGraphicsObject` | L-shaped corridor between doors; packets travel along it (coloured by kind); closed hallways show a barrier and carry nothing; optional ambient traffic |
+| `AgentSprite` | `QGraphicsObject` | One animation per state; walks the hallway route when it changes rooms; selection highlight; click to inspect |
+| `ThunderheadSprite` | `QGraphicsObject` | The Thunderhead as a storm cloud over its console in the central room; lightning while busy, alerts when it needs you; click to open its chat |
+| `ProjectBoardWidget` | dock | Kanban columns for the selected project; add, edit, move and assign tasks |
+| `AgentInspector` | dock | Name, state and detail, role, provider and model, room, tasks, permissions, skills, live output |
+| `DebugPanel` | dock (hidden; View → Debug) | Drives the world without AI: set states, move agents, send packets, append output, add agents, demo mode |
+| `ThunderheadChat` | dock | Chat with the Thunderhead, with inline approval cards (M5) |
+| `ApprovalPanel` | dock + tray notifications | Pending approvals (M3) |
+| `SpendingView` | dock or dialog | Central spending total plus tabs per provider, per project, and per agent (M3) |
 | `ProviderSettings` | dialog | Add providers, test connections, store keys in the keychain |
 
-**Assets.** Placeholder sprite sheets (16×16 or 32×32 tiles, 4–8 frames per state) generated
-programmatically in v1 and loaded from `assets/` through a small JSON atlas, so real art can be
-dropped in later without code changes.
+**Editing the world.** Right-click empty space to create a project room (it is connected to the
+Thunderhead's room); right-click a room to rename it, edit its goal, connect it to another room,
+open its board or delete it; right-click a hallway to open, close or delete it; right-click an
+agent to inspect it or send it to another room.
+
+**Assets.** Placeholder art is generated in code (`gui/world/PixelArt`): 16×24 character sprites
+with 2–4 frames per state, tinted by role. Everything draws through two functions
+(`agentAnimation`, `roleColor`), so real sprite sheets can replace them later without touching
+the items.
 
 **Threading.** The GUI and core share the main event loop. All I/O (QProcess, network) is
 asynchronous and signal-driven, so no worker threads are needed in v1. CPU-heavy work, if any

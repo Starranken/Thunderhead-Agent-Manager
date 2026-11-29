@@ -4,7 +4,11 @@
 #include "core/model/ExampleWorkspace.h"
 #include "core/model/Workspace.h"
 #include "core/persistence/WorkspaceStore.h"
+#include "gui/panels/AgentInspector.h"
+#include "gui/panels/DebugPanel.h"
+#include "gui/panels/ProjectBoardWidget.h"
 #include "gui/PlaceholderPanel.h"
+#include "gui/world/WorldScene.h"
 #include "gui/WorldView.h"
 
 #include <QApplication>
@@ -52,15 +56,10 @@ MainWindow::MainWindow(QWidget* parent)
             tr("Talk to the Thunderhead, give it goals and answer its approval requests."),
             QStringLiteral("M5")),
         Qt::RightDockWidgetArea);
-    addPanelDock(kInspectorDock, tr("Agent Inspector"),
-        new PlaceholderPanel(tr("Agent inspector"),
-            tr("Click an agent to see its task, state, live output, tool calls and errors."),
-            QStringLiteral("M2/M4")),
-        Qt::RightDockWidgetArea);
-    addPanelDock(kBoardDock, tr("Project Board"),
-        new PlaceholderPanel(tr("Project board"),
-            tr("Tasks for the selected room, from backlog to done."), QStringLiteral("M2")),
-        Qt::BottomDockWidgetArea);
+    m_inspector = new AgentInspector(this);
+    addPanelDock(kInspectorDock, tr("Agent Inspector"), m_inspector, Qt::RightDockWidgetArea);
+    m_board = new ProjectBoardWidget(this);
+    addPanelDock(kBoardDock, tr("Project Board"), m_board, Qt::BottomDockWidgetArea);
     addPanelDock(kApprovalsDock, tr("Approvals"),
         new PlaceholderPanel(tr("Approvals"),
             tr("Requests waiting for your decision: spending, remote pushes, new teams and other "
@@ -73,9 +72,33 @@ MainWindow::MainWindow(QWidget* parent)
             QStringLiteral("M3")),
         Qt::BottomDockWidgetArea);
 
+    m_debugPanel = new DebugPanel(this);
+    QDockWidget* debugDock
+        = addPanelDock(kDebugDock, tr("Debug"), m_debugPanel, Qt::LeftDockWidgetArea);
+    debugDock->hide(); // View > Debug shows it
+
     // Chat and inspector share the right column as tabs; chat in front.
     tabifyDockWidget(findChild<QDockWidget*>(kChatDock), findChild<QDockWidget*>(kInspectorDock));
     findChild<QDockWidget*>(kChatDock)->raise();
+
+    // World -> panels.
+    WorldScene* scene = m_worldView->worldScene();
+    connect(scene, &WorldScene::agentSelected, m_inspector, &AgentInspector::showAgent);
+    connect(scene, &WorldScene::inspectRequested, this,
+        [this] { findChild<QDockWidget*>(kInspectorDock)->raise(); });
+    connect(scene, &WorldScene::thunderheadClicked, this, [this] {
+        QDockWidget* dock = findChild<QDockWidget*>(kChatDock);
+        dock->show();
+        dock->raise();
+    });
+    connect(scene, &WorldScene::roomSelected, m_board, &ProjectBoardWidget::showRoom);
+    connect(scene, &WorldScene::boardRequested, this, [this](const QString& roomId) {
+        m_board->showRoom(roomId);
+        QDockWidget* dock = findChild<QDockWidget*>(kBoardDock);
+        dock->show();
+        dock->raise();
+    });
+    attachPanels();
 
     createMenus();
 
@@ -88,7 +111,10 @@ MainWindow::MainWindow(QWidget* parent)
     updateSummary();
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    detachPanels();
+}
 
 QDockWidget* MainWindow::addPanelDock(
     const char* objectName, const QString& title, QWidget* content, Qt::DockWidgetArea area)
@@ -211,10 +237,34 @@ void MainWindow::openStartupWorkspace()
             .arg(QDir::toNativeSeparators(dir), error));
 }
 
+void MainWindow::detachPanels()
+{
+    m_debugPanel->setDemoRunning(false);
+    m_worldView->worldScene()->setWorkspace(nullptr, nullptr);
+    m_inspector->setSources(nullptr, nullptr);
+    m_board->setWorkspace(nullptr);
+    m_debugPanel->setSources(nullptr, nullptr, nullptr);
+}
+
+void MainWindow::attachPanels()
+{
+    Workspace* ws = m_workspace.get();
+    m_worldView->worldScene()->setWorkspace(ws, &m_activity);
+    m_inspector->setSources(ws, &m_activity);
+    m_board->setWorkspace(ws);
+    m_debugPanel->setSources(ws, &m_activity, m_worldView->worldScene());
+}
+
 void MainWindow::setWorkspace(std::unique_ptr<Workspace> workspace, const QString& dir)
 {
+    // Detach everything from the old workspace before it is destroyed.
+    detachPanels();
+    m_activity.clear();
+
     m_workspace = std::move(workspace);
     m_workspaceDir = QDir(dir).absolutePath();
+    attachPanels();
+    m_worldView->centerOnWorld();
     connect(m_workspace.get(), &Workspace::changed, this, [this] {
         setModified(true);
         updateSummary();

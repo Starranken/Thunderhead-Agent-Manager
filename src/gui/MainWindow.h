@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/runtime/ActivityMonitor.h"
+
 #include <QMainWindow>
 
 #include <memory>
@@ -13,6 +15,9 @@ class Workspace;
 
 namespace thunderhead::gui {
 
+class AgentInspector;
+class DebugPanel;
+class ProjectBoardWidget;
 class WorldView;
 
 // Top-level window: the world view in the centre, tool panels as docks around
@@ -31,6 +36,12 @@ public:
     static constexpr const char* kBoardDock = "dock.projectBoard";
     static constexpr const char* kApprovalsDock = "dock.approvals";
     static constexpr const char* kSpendingDock = "dock.spending";
+    static constexpr const char* kDebugDock = "dock.debug";
+
+    core::ActivityMonitor* activityMonitor() { return &m_activity; }
+    AgentInspector* agentInspector() const { return m_inspector; }
+    ProjectBoardWidget* projectBoard() const { return m_board; }
+    DebugPanel* debugPanel() const { return m_debugPanel; }
 
     void restoreLayout();
     void saveLayout() const;
@@ -69,12 +80,21 @@ private:
     bool confirmDiscardOrSave();
 
     void setWorkspace(std::unique_ptr<core::Workspace> workspace, const QString& dir);
+    void attachPanels();
+    void detachPanels();
     void setModified(bool modified);
     void updateWindowTitle();
     void updateSummary();
     void rememberWorkspaceDir(const QString& dir) const;
 
+    // Runtime state of the agents. Child widgets are deleted after the
+    // members, so the destructor detaches them from this and the workspace.
+    core::ActivityMonitor m_activity;
+
     WorldView* m_worldView = nullptr;
+    AgentInspector* m_inspector = nullptr;
+    ProjectBoardWidget* m_board = nullptr;
+    DebugPanel* m_debugPanel = nullptr;
     QList<QDockWidget*> m_docks;
     QLabel* m_summaryLabel = nullptr;
     QAction* m_saveAction = nullptr;
