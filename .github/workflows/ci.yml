@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (MSVC, Qt 6.8)
+            os: windows-latest
+            preset: windows-release
+            qt-source: aqt
+            qt-arch: win64_msvc2022_64
+          - name: Linux (GCC, Qt 6.8)
+            os: ubuntu-24.04
+            preset: linux-release
+            qt-source: aqt
+            qt-arch: linux_gcc_64
+          - name: Linux (GCC, Ubuntu Qt 6.4)
+            os: ubuntu-24.04
+            preset: linux-release
+            qt-source: apt
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libxkbcommon-dev libegl1 libfontconfig1
+
+      - name: Install Qt from Ubuntu packages
+        if: matrix.qt-source == 'apt'
+        run: sudo apt-get install -y qt6-base-dev qt6-base-dev-tools
+
+      - name: Install Qt 6.8
+        if: matrix.qt-source == 'aqt'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          arch: ${{ matrix.qt-arch }}
+          cache: true
+
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DTHUNDERHEAD_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: Package Windows build
+        if: runner.os == 'Windows'
+        run: cmake --install build/${{ matrix.preset }} --prefix dist/Thunderhead
+
+      - name: Upload Windows build
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Thunderhead-windows-x64
+          path: dist/Thunderhead
+          retention-days: 14

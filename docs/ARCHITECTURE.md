@@ -39,7 +39,8 @@ animation shows what it is doing. Clicking an agent opens an inspector with its 
 - A chat panel for talking to the Thunderhead.
 - An example project: *"write and test a small Python script in a local folder."* The Thunderhead
   plans it, assigns tasks to worker agents, and reports back.
-- Worker agents backed by Claude Code and/or **Ollama**.
+- Worker agents backed by Claude Code, **Ollama**, and **PolyStrata**. The two local servers share
+  one OpenAI-compatible adapter.
 - Permission enforcement, the approval queue, the spending ledger (central view plus per-provider
   view), and per-project memory.
 - Saving and loading a workspace.
@@ -78,8 +79,8 @@ image-generation tools, GitHub-repo and cloud project locations, OS-level sandbo
                      child process    │          │ HTTP           │
                 ┌─────────────────────▼──┐   ┌───▼──────────┐     │
                 │ Claude Code (headless) │───┼──────────────┼─────┘
-                │ Thunderhead / workers  │   │ Ollama       │
-                └────────────────────────┘   │ localhost    │
+                │ Thunderhead / workers  │   │ Ollama,      │
+                └────────────────────────┘   │ PolyStrata   │
                                              └──────────────┘
 ```
 
@@ -104,7 +105,7 @@ reacts to the core's signals. That boundary is where the later remote API attach
 | **LedgerEntry** | provider, agent, project, tokens in/out, cost, or usage units | Feeds the spending views. |
 
 **Agent states** drive the animations: `idle`, `walking`, `thinking`, `working` (running a
-tool), `communicating`, `waiting_approval`, `error`.
+tool), `communicating`, `queued` (waiting for a busy provider), `waiting_approval`, `error`.
 
 ## 5. The Thunderhead
 
@@ -187,7 +188,7 @@ There are two kinds of provider:
 | Kind | Examples | Who runs the tool loop | How permissions are enforced |
 |---|---|---|---|
 | **CLI agent** | Claude Code (v1); later Codex CLI, Gemini CLI, Copilot CLI | The CLI's own harness | The CLI's allow/deny lists plus the app's approval hook (Claude Code). For CLIs without an equivalent hook, a restricted mode with more approvals. |
-| **Model API** | Ollama (v1); later Claude API, OpenAI, Gemini, Grok | The app's `AgentRuntime` | Every tool call goes through `PermissionEnforcer` before it runs. |
+| **Model API** | Ollama and PolyStrata (v1, one OpenAI-compatible adapter); later Claude API, OpenAI, Gemini, Grok | The app's `AgentRuntime` | Every tool call goes through `PermissionEnforcer` before it runs. |
 
 **Subscriptions vs. API keys.** A subscription is usable only through its vendor's official CLI,
 so subscription-backed agents are CLI agents. API-key agents use the Model API kind. The spending
@@ -219,6 +220,26 @@ For an API-backed agent, the app runs the tool loop itself:
 
 Later: HTTP/API calls (host allowlist), a browser (Playwright or Qt WebEngine), image generation,
 and remote git hosting.
+
+### 6.4 Local models
+
+Two local servers are supported in v1, both through one **OpenAI-compatible adapter**
+(`/v1/chat/completions`). The same adapter later covers other compatible servers (LM Studio,
+llama.cpp server) and cloud APIs that offer the same format.
+
+| Server | Strength | Notes for the target machine (12 GB VRAM, 32 GB RAM) |
+|---|---|---|
+| **Ollama** | Many small and medium models that fit in VRAM; fast; native model listing (`/api/tags`) | Good for parallel, lighter worker tasks. 7–14B tool-calling models fit fully in 12 GB. |
+| **PolyStrata** ([simplexai-labs/PolyStrata](https://github.com/simplexai-labs/PolyStrata), MIT) | Runs much larger mixture-of-experts GGUF models by splitting them between VRAM and system RAM; default port 8080 | 32 GB RAM is its minimum, so only its smallest model sizes fit. It answers **one request at a time** by default, so the app queues its agents' requests. It takes 1–3 minutes to load. |
+
+**Routing.** Each local server is a provider with a **concurrency limit** (PolyStrata: 1 by
+default). Agents bound to a busy provider wait in that provider's queue, and their character shows
+`queued`. That lets the Thunderhead give hard tasks to a PolyStrata-backed agent and parallel,
+lighter work to Ollama-backed agents.
+
+**To verify in M4** (not confirmed from PolyStrata's documentation): tool/function-calling
+support and format, and streaming (SSE). If PolyStrata cannot call tools, its agents can still do
+reasoning-only work (planning, review, writing), with the app applying their output.
 
 ## 7. Hallways and the message bus
 
@@ -354,8 +375,10 @@ can move to its own thread later without API changes.
 ## 13. Build, dependencies and repository layout
 
 - **Language/build:** C++20, CMake ≥ 3.21, presets for Windows (MSVC) and Linux (GCC/Clang).
-- **Qt 6.5+ (LGPL):** Core, Gui, Widgets, Network, HttpServer, Sql, Test. Linked dynamically,
-  which satisfies the LGPL for an Apache-2.0 application.
+- **Qt 6.8 LTS (LGPL)**, the supported version; 6.4+ also builds (Ubuntu 24.04 packages). Modules:
+  Core, Gui, Widgets, Network, HttpServer, Sql, Test. Linked dynamically, which satisfies the LGPL
+  for an Apache-2.0 application. (If a later milestone needs a feature newer than 6.4, the
+  minimum rises and this note changes.)
 - **QtKeychain** (BSD-3): fetched with CMake `FetchContent`.
 - **No other required dependencies in v1.** JSON uses `QJsonDocument`; SQLite comes through QtSql.
 - **CI:** GitHub Actions building and testing on `windows-latest` and `ubuntu-latest`.
@@ -377,10 +400,15 @@ Thunderhead-Agent-Manager/
 └── tests/                   Qt Test unit tests (core, enforcer, providers with fakes)
 ```
 
-## 14. Open questions
+## 14. Decisions and open questions
 
-1. **Ollama model** for the example room's workers. It must support tool calling (for example
-   `qwen2.5-coder`, `llama3.1`, `mistral-nemo`). Which models do you have pulled, and how much
-   VRAM?
-2. **Qt version** on your machines. 6.5 LTS or newer is assumed; 6.8 LTS is recommended.
-3. **Windows compiler:** MSVC (Visual Studio 2022) is assumed. MinGW is possible.
+Decided: Qt 6.8 LTS, MSVC 2022 on Windows, Apache-2.0, Qt Widgets, the Thunderhead on Claude Code
+with a subscription, and Ollama plus PolyStrata for local models (target machine: 12 GB VRAM,
+32 GB RAM).
+
+Open:
+
+1. **Which Ollama models** to use for workers (decided in M4, after testing tool calling on the
+   target machine).
+2. **Which PolyStrata model**, given the 32 GB RAM limit, and whether it supports tool calling
+   (M4).

@@ -46,7 +46,9 @@ debug panel.
 
 ### M4 — Providers and tools
 - `IProvider` interface.
-- **Ollama** adapter: model listing, streaming chat, tool calling.
+- **OpenAI-compatible** adapter for **Ollama** and **PolyStrata**: streaming chat, tool calling,
+  per-provider concurrency limits and request queue, Ollama model listing. Verify PolyStrata's
+  tool calling and streaming on the target machine.
 - **Claude Code** adapter: headless stream-json process management, session resume, usage
   reporting.
 - Tool runtime: file tools, `run_command`, local git, task and hallway tools, all through the
