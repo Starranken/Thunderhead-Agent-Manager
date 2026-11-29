@@ -1,0 +1,89 @@
+# Thunderhead Agent Manager — Roadmap
+
+v1 is done when: **the GUI works, the Thunderhead works, and the example project (write and test a
+small Python script in a local folder) is completed by agents from a request in the chat.**
+
+Each milestone ends in a working, testable state and is delivered as its own pull request for
+review.
+
+## v1 milestones
+
+### M0 — Project skeleton
+- CMake project, presets for Windows (MSVC) and Linux, Qt 6 found and linked.
+- Empty `MainWindow` with dock placeholders.
+- `thunderhead_core` library and a Qt Test target with one passing test.
+- GitHub Actions CI building and testing on Windows and Linux.
+- Apache-2.0 license, README with build instructions, CONTRIBUTING.
+
+**Done when:** CI is green on both OSes and the window opens.
+
+### M1 — Domain model and persistence
+- Workspace, Project/Room, Agent, Role, Task, Hallway, PermissionProfile.
+- Save and load `workspace.json`; board files; project `memory.md`.
+- Unit tests for round-tripping and validation.
+
+**Done when:** a workspace with rooms, agents, and tasks survives save → restart → load.
+
+### M2 — The world view
+- Pixel-art scene: the Thunderhead's room, project rooms, hallways, generated placeholder sprites.
+- Agent sprites with state animations; walking along hallways between rooms.
+- Data packets moving along hallways.
+- Pan, zoom, drag rooms; click an agent → inspector; click the board → project board.
+- A debug panel to fake events (change states, send packets), so the GUI can be tested without
+  any AI.
+
+**Done when:** the world reflects the model live and every animation can be triggered from the
+debug panel.
+
+### M3 — Safety core
+- `PermissionEnforcer` (paths, commands, git actions, spend limits).
+- `ApprovalQueue` + approval UI (panel and inline chat cards).
+- `SpendLedger` (SQLite) + spending view (central, plus per provider/project/agent).
+- `SecretStore` on QtKeychain + provider settings dialog.
+- Global pause button.
+
+**Done when:** unit tests cover allow/deny/approve paths, and approvals can be made in the GUI.
+
+### M4 — Providers and tools
+- `IProvider` interface.
+- **Ollama** adapter: model listing, streaming chat, tool calling.
+- **Claude Code** adapter: headless stream-json process management, session resume, usage
+  reporting.
+- Tool runtime: file tools, `run_command`, local git, task and hallway tools, all through the
+  enforcer.
+- `AgentRuntime` tool loop for API-backed agents; inspector shows live output.
+
+**Done when:** a single agent in a room can complete a hand-written task with either provider,
+and the inspector shows it working.
+
+### M5 — The Thunderhead
+- Local MCP server (localhost, token) with the management tools and the approval hook.
+- Thunderhead process (Claude Code + charter + MCP config + resume).
+- Chat panel; event-driven wake-ups with batching.
+- `MessageBus` with Thunderhead visibility and veto.
+- Project memory updates on task completion; condensing near the cap.
+
+**Done when:** you can ask the Thunderhead in chat to do something, and it creates tasks, assigns
+agents, and reports back.
+
+### M6 — Example project and polish
+- Built-in example: "write and test a small Python script in a local folder".
+- End-to-end run: chat request → Thunderhead plan → asks approval to create the team → agents
+  write code and run tests → board reaches *done* → memory summary written → the Thunderhead
+  reports.
+- Bug fixing, first-run setup wizard (detect Claude Code and Ollama), docs.
+
+**Done when:** the end-to-end run works on Windows and Linux. **This is v1.**
+
+## After v1 (rough order, to be re-planned at v1)
+
+1. More providers: Claude API (key), OpenAI, Gemini, Grok; Codex, Gemini, and Copilot CLIs.
+2. Project locations: GitHub repos and cloud storage.
+3. Remote control gateway (WebSocket/REST) and a web client.
+4. External MCP endpoint for outside tools.
+5. Browser, HTTP, and image-generation tools.
+6. OS-level sandboxing for commands.
+7. Remote agent nodes.
+8. Agent skill tracking for smarter assignments.
+9. macOS support.
+10. Real pixel art.
