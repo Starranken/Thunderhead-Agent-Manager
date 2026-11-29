@@ -291,9 +291,26 @@ and off by default.
 | **Commands** | Allowlist per profile. Since a shell command can do anything, commands not on the list **always need approval**; v1 does not claim to sandbox them. |
 | **Network** | Model-API agents have no network tool in v1. CLI agents follow their CLI's settings plus the approval hook. |
 | **Real-world actions** | Spending money, `git push` or any remote write, sending messages/email, deleting outside a project, creating a team → `ApprovalQueue`. |
-| **Spending** | Per-agent and per-project limits in the profile; a global pause button stops every agent. |
+| **Spending** | A daily limit per agent (local midnight to midnight; $0 by default, so any paid call asks first); a global pause button stops every agent. |
 | **Local server** | Bound to localhost, random port, token per launch. |
 | **Untrusted content** | Text from files, web pages, and other agents is treated as data. The charter tells the Thunderhead never to widen permissions because content asks it to; the enforcer blocks it either way. |
+
+**Implemented in M3** (`src/core/safety`, `spending`, `secrets`, `providers`):
+
+- `PermissionEnforcer::check(action)` returns Allow, Deny or NeedsApproval with a reason. Paths
+  are made absolute, `..` is removed, and symlinks are resolved for the part that exists before
+  the inside-a-root check, so neither `../` nor a symlink can escape. A root is matched on whole
+  path components (`/p/project-evil` is not inside `/p/project`).
+- Commands must be bare program names (`pytest`, not `./pytest`), run inside the agent's folders.
+- `git push` always asks, whatever the profile says. "Always Allow" can remember commands,
+  folders, hosts and local git actions, but never push, spending, new teams or outside messages.
+- The Thunderhead itself may not touch files, commands or the network; it delegates.
+- Changing a profile (`checkProfileChange`) asks whenever it widens access beyond the agent's
+  own project folder.
+- `ApprovalQueue` never times out or approves by default. Requests from a closed workspace are
+  cancelled, so no runtime waits forever.
+- API keys go to the OS store through QtKeychain with the insecure plain-text fallback disabled.
+  `providers.json` records only whether a key exists.
 
 **Later:** OS-level sandboxing (Linux bubblewrap or namespaces; Windows job objects or
 AppContainer), and authenticated, TLS-protected remote access.
@@ -322,7 +339,7 @@ troubleshooting.
 
 ```
 <app data>/                        (QStandardPaths::AppDataLocation)
-├── settings.json                  app settings, provider list (no secrets)
+├── providers.json                 provider list (no secrets; keys are in the OS store)
 ├── workspaces/<name>/
 │   ├── workspace.json             rooms, hallways, agents, roles, layout
 │   ├── ledger.sqlite              spending ledger + capped event log
@@ -364,9 +381,10 @@ Details (implemented in M1, `src/core/persistence/WorkspaceStore`):
 | `AgentInspector` | dock | Name, state and detail, role, provider and model, room, tasks, permissions, skills, live output |
 | `DebugPanel` | dock (hidden; View → Debug) | Drives the world without AI: set states, move agents, send packets, append output, add agents, demo mode |
 | `ThunderheadChat` | dock | Chat with the Thunderhead, with inline approval cards (M5) |
-| `ApprovalPanel` | dock + tray notifications | Pending approvals (M3) |
-| `SpendingView` | dock or dialog | Central spending total plus tabs per provider, per project, and per agent (M3) |
-| `ProviderSettings` | dialog | Add providers, test connections, store keys in the keychain |
+| `ApprovalPanel` | dock | A card per pending request (Approve, Always Allow where possible, Deny) and recent decisions; the taskbar entry flashes on a new request |
+| `SpendingView` | dock | Total for a period, split by billing (API dollars, subscription and local usage), with tables per provider, project and agent |
+| `ProviderSettingsDialog` | dialog (Settings → Providers) | Add, edit and remove providers; save or remove API keys in the OS store |
+| Pause All Agents | toolbar action (Ctrl+Shift+P) | Denies every action until resumed; a red banner over the world and in the status bar |
 
 **Editing the world.** Right-click empty space to create a project room (it is connected to the
 Thunderhead's room); right-click a room to rename it, edit its goal, connect it to another room,
@@ -401,12 +419,13 @@ can move to its own thread later without API changes.
 
 ## 13. Build, dependencies and repository layout
 
-- **Language/build:** C++20, CMake ≥ 3.21, presets for Windows (MSVC) and Linux (GCC/Clang).
+- **Language/build:** C++20, CMake ≥ 3.28, presets for Windows (MSVC) and Linux (GCC/Clang).
 - **Qt 6.8 LTS (LGPL)**, the supported version; 6.4+ also builds (Ubuntu 24.04 packages). Modules:
   Core, Gui, Widgets, Network, HttpServer, Sql, Test. Linked dynamically, which satisfies the LGPL
   for an Apache-2.0 application. (If a later milestone needs a feature newer than 6.4, the
   minimum rises and this note changes.)
-- **QtKeychain** (BSD-3): fetched with CMake `FetchContent`.
+- **QtKeychain** 0.15.0 (BSD-3): fetched with CMake `FetchContent`, pinned to its release commit, built static, not installed. Needs `libsecret` on Linux.
+- **QtSql with SQLite** for the spending ledger (part of Qt).
 - **No other required dependencies in v1.** JSON uses `QJsonDocument`; SQLite comes through QtSql.
 - **CI:** GitHub Actions building and testing on `windows-latest` and `ubuntu-latest`.
 - **Packaging (later):** `windeployqt` + an installer for Windows; AppImage for Linux.

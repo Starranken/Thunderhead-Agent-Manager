@@ -94,7 +94,8 @@ struct PermissionProfile {
     QStringList allowedCommands; // command names runnable without approval
     QStringList allowedHosts; // network hosts the agent may reach
     QStringList gitActions; // subset of knownGitActions()
-    double spendLimitUsd = 0.0; // paid usage allowed without approval; 0 = none
+    double spendLimitUsd
+        = 0.0; // paid usage per day (local time) allowed without approval; 0 = none
 
     static const QStringList& knownGitActions();
 

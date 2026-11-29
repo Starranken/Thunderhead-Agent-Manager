@@ -4,9 +4,13 @@
 #include "core/model/ExampleWorkspace.h"
 #include "core/model/Workspace.h"
 #include "core/persistence/WorkspaceStore.h"
+#include "core/safety/PermissionEnforcer.h"
+#include "gui/dialogs/ProviderSettingsDialog.h"
 #include "gui/panels/AgentInspector.h"
+#include "gui/panels/ApprovalPanel.h"
 #include "gui/panels/DebugPanel.h"
 #include "gui/panels/ProjectBoardWidget.h"
+#include "gui/panels/SpendingView.h"
 #include "gui/PlaceholderPanel.h"
 #include "gui/world/WorldScene.h"
 #include "gui/WorldView.h"
@@ -22,6 +26,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
+#include <QToolBar>
 
 namespace thunderhead::gui {
 
@@ -30,7 +35,7 @@ using core::WorkspaceStore;
 
 namespace {
 
-constexpr int kLayoutVersion = 1; // bump when dock layout changes incompatibly
+constexpr int kLayoutVersion = 2; // bump when the default dock layout changes
 constexpr const char* kLastWorkspaceKey = "workspace/lastDir";
 
 bool fail(QString* error, const QString& message)
@@ -60,26 +65,42 @@ MainWindow::MainWindow(QWidget* parent)
     addPanelDock(kInspectorDock, tr("Agent Inspector"), m_inspector, Qt::RightDockWidgetArea);
     m_board = new ProjectBoardWidget(this);
     addPanelDock(kBoardDock, tr("Project Board"), m_board, Qt::BottomDockWidgetArea);
-    addPanelDock(kApprovalsDock, tr("Approvals"),
-        new PlaceholderPanel(tr("Approvals"),
-            tr("Requests waiting for your decision: spending, remote pushes, new teams and other "
-               "real-world actions."),
-            QStringLiteral("M3")),
-        Qt::BottomDockWidgetArea);
-    addPanelDock(kSpendingDock, tr("Spending"),
-        new PlaceholderPanel(tr("Spending"),
-            tr("Central spending total, with a view for each provider, project and agent."),
-            QStringLiteral("M3")),
-        Qt::BottomDockWidgetArea);
+    m_approvalPanel = new ApprovalPanel(this);
+    QDockWidget* approvalsDock
+        = addPanelDock(kApprovalsDock, tr("Approvals"), m_approvalPanel, Qt::RightDockWidgetArea);
+    m_spendingView = new SpendingView(this);
+    addPanelDock(kSpendingDock, tr("Spending"), m_spendingView, Qt::RightDockWidgetArea);
+
+    // Safety: approvals, "always allow", and the global pause.
+    m_secrets = core::SecretStore::createSystemStore();
+    m_providers.load(core::ProviderRegistry::defaultPath()); // defaults if missing or unreadable
+    connect(&m_approvals, &core::ApprovalQueue::countChanged, this, [approvalsDock](int n) {
+        approvalsDock->setWindowTitle(n > 0 ? tr("Approvals (%1)").arg(n) : tr("Approvals"));
+    });
+    connect(&m_approvals, &core::ApprovalQueue::submitted, this, [this] {
+        QApplication::alert(this); // flash the taskbar entry
+        statusBar()->showMessage(tr("An agent is waiting for your approval."), 6000);
+    });
+    connect(&m_approvals, &core::ApprovalQueue::decided, this, [this](const QString& id) {
+        const core::ApprovalRequest* request = m_approvals.request(id);
+        if (request && m_workspace
+            && core::PermissionEnforcer::applyRememberedGrant(*m_workspace, *request))
+            statusBar()->showMessage(
+                tr("Permission added: %1").arg(request->action.describe()), 6000);
+    });
 
     m_debugPanel = new DebugPanel(this);
     QDockWidget* debugDock
         = addPanelDock(kDebugDock, tr("Debug"), m_debugPanel, Qt::LeftDockWidgetArea);
     debugDock->hide(); // View > Debug shows it
 
-    // Chat and inspector share the right column as tabs; chat in front.
-    tabifyDockWidget(findChild<QDockWidget*>(kChatDock), findChild<QDockWidget*>(kInspectorDock));
-    findChild<QDockWidget*>(kChatDock)->raise();
+    // The right column holds chat, inspector, approvals and spending as tabs
+    // (chat in front); the board gets the full width along the bottom.
+    QDockWidget* chat = findChild<QDockWidget*>(kChatDock);
+    for (const char* name : { kInspectorDock, kApprovalsDock, kSpendingDock })
+        tabifyDockWidget(chat, findChild<QDockWidget*>(name));
+    chat->raise();
+    resizeDocks({ chat }, { 420 }, Qt::Horizontal);
 
     // World -> panels.
     WorldScene* scene = m_worldView->worldScene();
@@ -101,7 +122,14 @@ MainWindow::MainWindow(QWidget* parent)
     attachPanels();
 
     createMenus();
+    createSafetyToolbar();
 
+    m_pausedLabel = new QLabel(tr("All agents paused"), this);
+    m_pausedLabel->setObjectName(QStringLiteral("pausedLabel"));
+    m_pausedLabel->setStyleSheet(
+        QStringLiteral("color: white; background: #c0392b; padding: 1px 6px;"));
+    m_pausedLabel->hide();
+    statusBar()->addPermanentWidget(m_pausedLabel);
     m_summaryLabel = new QLabel(this);
     m_summaryLabel->setObjectName(QStringLiteral("workspaceSummary"));
     statusBar()->addPermanentWidget(m_summaryLabel);
@@ -160,9 +188,46 @@ void MainWindow::createMenus()
     for (QDockWidget* dock : std::as_const(m_docks))
         viewMenu->addAction(dock->toggleViewAction());
 
+    QMenu* settingsMenu = menuBar()->addMenu(tr("&Settings"));
+    QAction* providersAction
+        = settingsMenu->addAction(tr("&Providers..."), this, &MainWindow::showProviderSettings);
+    providersAction->setObjectName(QStringLiteral("action.providers"));
+
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(tr("&About %1").arg(core::AppInfo::name()), this, &MainWindow::showAbout);
     helpMenu->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+}
+
+void MainWindow::createSafetyToolbar()
+{
+    QToolBar* toolbar = addToolBar(tr("Safety"));
+    toolbar->setObjectName(QStringLiteral("toolbar.safety"));
+    toolbar->setMovable(false);
+    m_pauseAction = toolbar->addAction(tr("Pause All Agents"));
+    m_pauseAction->setObjectName(QStringLiteral("action.pauseAll"));
+    m_pauseAction->setCheckable(true);
+    m_pauseAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
+    m_pauseAction->setToolTip(tr("Stop every agent from acting until you resume (Ctrl+Shift+P)."));
+    connect(m_pauseAction, &QAction::toggled, &m_safety, &core::SafetySwitch::setPaused);
+    connect(&m_safety, &core::SafetySwitch::pausedChanged, this, [this](bool paused) {
+        const QSignalBlocker blocker(m_pauseAction);
+        m_pauseAction->setChecked(paused);
+        m_pauseAction->setText(paused ? tr("Resume Agents") : tr("Pause All Agents"));
+        m_pausedLabel->setVisible(paused);
+        m_worldView->setPausedOverlay(paused);
+    });
+}
+
+void MainWindow::showProviderSettings()
+{
+    ProviderSettingsDialog dialog(
+        &m_providers, m_secrets.get(), core::ProviderRegistry::defaultPath(), this);
+    dialog.exec();
+}
+
+void MainWindow::setSecretStore(std::unique_ptr<core::SecretStore> store)
+{
+    m_secrets = std::move(store);
 }
 
 void MainWindow::showAbout()
@@ -244,6 +309,9 @@ void MainWindow::detachPanels()
     m_inspector->setSources(nullptr, nullptr);
     m_board->setWorkspace(nullptr);
     m_debugPanel->setSources(nullptr, nullptr, nullptr);
+    m_debugPanel->setSafetySources(nullptr, nullptr, nullptr);
+    m_approvalPanel->setSources(nullptr, nullptr);
+    m_spendingView->setSources(nullptr, nullptr, nullptr);
 }
 
 void MainWindow::attachPanels()
@@ -253,6 +321,9 @@ void MainWindow::attachPanels()
     m_inspector->setSources(ws, &m_activity);
     m_board->setWorkspace(ws);
     m_debugPanel->setSources(ws, &m_activity, m_worldView->worldScene());
+    m_debugPanel->setSafetySources(&m_approvals, &m_ledger, &m_providers);
+    m_approvalPanel->setSources(&m_approvals, ws);
+    m_spendingView->setSources(&m_ledger, ws, &m_providers);
 }
 
 void MainWindow::setWorkspace(std::unique_ptr<Workspace> workspace, const QString& dir)
@@ -260,9 +331,16 @@ void MainWindow::setWorkspace(std::unique_ptr<Workspace> workspace, const QStrin
     // Detach everything from the old workspace before it is destroyed.
     detachPanels();
     m_activity.clear();
+    m_approvals.clear(); // pending requests belong to the old workspace's agents
 
     m_workspace = std::move(workspace);
     m_workspaceDir = QDir(dir).absolutePath();
+
+    // Each workspace has its own spending ledger.
+    QString ledgerError;
+    if (!m_ledger.open(
+            QDir(m_workspaceDir).filePath(QStringLiteral("ledger.sqlite")), &ledgerError))
+        statusBar()->showMessage(ledgerError, 10000);
     attachPanels();
     m_worldView->centerOnWorld();
     connect(m_workspace.get(), &Workspace::changed, this, [this] {

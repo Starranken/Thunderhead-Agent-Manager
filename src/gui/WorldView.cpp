@@ -3,6 +3,7 @@
 #include "gui/world/RoomItem.h"
 #include "gui/world/WorldScene.h"
 
+#include <QPainter>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -40,6 +41,36 @@ void WorldView::centerOnWorld()
         centerOn(hub);
     else
         centerOn(0, 0);
+}
+
+void WorldView::setPausedOverlay(bool paused)
+{
+    if (paused == m_paused)
+        return;
+    m_paused = paused;
+    // Scrolling copies pixels; repaint everything so the banner stays put.
+    setViewportUpdateMode(
+        paused ? QGraphicsView::FullViewportUpdate : QGraphicsView::BoundingRectViewportUpdate);
+    viewport()->update();
+}
+
+void WorldView::drawForeground(QPainter* painter, const QRectF& rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if (!m_paused)
+        return;
+    // Drawn in viewport pixels, not world units, so it stays put while panning.
+    painter->save();
+    painter->resetTransform();
+    const QRect band(0, 0, viewport()->width(), 28);
+    painter->fillRect(band, QColor(0xc0, 0x39, 0x2b, 220));
+    painter->setPen(Qt::white);
+    QFont font = painter->font();
+    font.setBold(true);
+    painter->setFont(font);
+    painter->drawText(
+        band, Qt::AlignCenter, tr("All agents are paused. Press Resume Agents to continue."));
+    painter->restore();
 }
 
 void WorldView::wheelEvent(QWheelEvent* event)
