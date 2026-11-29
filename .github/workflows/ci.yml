@@ -37,7 +37,7 @@ jobs:
             qt-source: apt
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Linux build packages
         if: runner.os == 'Linux'
@@ -72,7 +72,7 @@ jobs:
 
       - name: Package Windows build
         if: runner.os == 'Windows'
-        run: cmake --install build/${{ matrix.preset }} --prefix dist/Thunderhead
+        run: cmake --install build/${{ matrix.preset }} --prefix "${{ github.workspace }}/dist/Thunderhead"
 
       - name: Upload Windows build
         if: runner.os == 'Windows'

@@ -50,10 +50,10 @@ ctest --preset windows-debug
 ```
 
 To run the app from the build folder, Qt's `bin` folder must be on `PATH`. Alternatively, create
-a self-contained folder that runs anywhere:
+a self-contained folder that runs anywhere (the prefix must be an absolute path):
 
 ```bash
-cmake --install build/windows-debug --prefix dist/Thunderhead
+cmake --install build/windows-debug --prefix "%CD%\dist\Thunderhead"
 ```
 
 You can also open the folder in Visual Studio or open `CMakeLists.txt` in Qt Creator; both
