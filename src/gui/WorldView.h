@@ -22,15 +22,21 @@ public:
     // Centres the view on the Thunderhead's room (or the middle of the world).
     void centerOnWorld();
 
+    // A banner over the world while every agent is paused.
+    void setPausedOverlay(bool paused);
+    bool pausedOverlay() const { return m_paused; }
+
     static constexpr qreal kMinZoom = 0.5;
     static constexpr qreal kMaxZoom = 6.0;
 
 protected:
     void wheelEvent(QWheelEvent* event) override;
+    void drawForeground(QPainter* painter, const QRectF& rect) override;
 
 private:
     WorldScene* m_scene = nullptr;
     qreal m_zoom = 1.0;
+    bool m_paused = false;
 };
 
 } // namespace thunderhead::gui

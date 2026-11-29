@@ -11,8 +11,9 @@ pixel-art world.
   you before any real-world action.
 - Secrets stay on your machine, in the operating system's credential store.
 
-**Status:** early development. M0 (skeleton), M1 (data model and saving) and M2 (the pixel-art
-world) are done; M3 (permissions, approvals and spending) is next. See
+**Status:** early development. M0–M3 are done: the skeleton, the data model and saving, the
+pixel-art world, and the safety core (permissions, approvals, spending, secure API keys). M4
+(providers and agent tools) is next. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Platforms: Windows and Linux first; macOS later.
@@ -21,8 +22,11 @@ Platforms: Windows and Linux first; macOS later.
 
 Requirements:
 
-- CMake 3.21 or newer, and Ninja
+- CMake 3.28 or newer, and Ninja (Visual Studio 2022 includes both)
 - A C++20 compiler: MSVC 2022 on Windows, GCC 11+ or Clang 14+ on Linux
+- Git and internet access on the first configure: CMake downloads
+  [QtKeychain](https://github.com/frankosterfeld/qtkeychain) (BSD-3), which stores API keys in the
+  system's credential store. On Linux it needs `libsecret` (package `libsecret-1-dev`).
 - Qt 6.8 LTS (recommended). Qt 6.4 or newer also builds, which is what Ubuntu 24.04 ships.
 
 ### Windows
@@ -65,7 +69,7 @@ understand the presets.
 With Ubuntu's packages (Qt 6.4):
 
 ```bash
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-base-dev-tools libgl1-mesa-dev
+sudo apt install build-essential cmake ninja-build git qt6-base-dev qt6-base-dev-tools libqt6sql6-sqlite libsecret-1-dev libgl1-mesa-dev
 ```
 
 Or install Qt 6.8 with the Qt Online Installer and point CMake at it:

@@ -38,7 +38,7 @@ debug panel.
 Also delivered in M2: the Thunderhead drawn in its room, doorways, right-click menus to create and
 edit rooms and hallways, and an editable project board.
 
-### M3 — Safety core
+### M3 — Safety core (done)
 - `PermissionEnforcer` (paths, commands, git actions, spend limits).
 - `ApprovalQueue` + approval UI (panel and inline chat cards).
 - `SpendLedger` (SQLite) + spending view (central, plus per provider/project/agent).
@@ -46,6 +46,11 @@ edit rooms and hallways, and an editable project board.
 - Global pause button.
 
 **Done when:** unit tests cover allow/deny/approve paths, and approvals can be made in the GUI.
+
+Delivered: `PermissionEnforcer` (with path resolution against `..` and symlinks), `ApprovalQueue`
+with "Always Allow", `SpendLedger` in SQLite, `ProviderRegistry` (Settings → Providers),
+`SecretStore` on QtKeychain with no plain-text fallback, and Pause All Agents. The debug panel can
+fake approval requests and model calls.
 
 ### M4 — Providers and tools
 - `IProvider` interface.
