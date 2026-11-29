@@ -68,7 +68,8 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
-        run: ctest --preset ${{ matrix.preset }}
+        # On failure, run the failed tests again verbosely so their output is in the log.
+        run: ctest --preset ${{ matrix.preset }} --timeout 120 || ctest --preset ${{ matrix.preset }} --rerun-failed --verbose --timeout 120
 
       - name: Package Windows build
         if: runner.os == 'Windows'

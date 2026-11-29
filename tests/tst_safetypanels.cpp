@@ -239,9 +239,12 @@ private slots:
         secrets.readSecret(
             openai.secretKey(), [&](bool, const QString& v, const QString&) { stored = v; });
         QTRY_COMPARE(stored, QStringLiteral("sk-test-123"));
-        QFile file(path);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QVERIFY(!file.readAll().contains("sk-test-123"));
+        {
+            // Closed again at once: Windows cannot replace a file that is open.
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(!file.readAll().contains("sk-test-123"));
+        }
 
         QVERIFY(dialog.removeApiKey(QStringLiteral("openai")));
         QVERIFY(!registry.provider(QStringLiteral("openai"))->hasStoredKey);

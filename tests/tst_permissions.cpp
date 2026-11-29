@@ -5,6 +5,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -159,8 +161,19 @@ private slots:
     {
         Fixture f;
         const QString link = f.project + QStringLiteral("/escape");
+#ifdef Q_OS_WIN
+        // QFile::link makes a shortcut (.lnk) on Windows, which the file
+        // system does not follow. A directory junction is the real escape
+        // route, and it needs no admin rights.
+        const int rc = QProcess::execute(QStringLiteral("cmd"),
+            { QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"),
+                QDir::toNativeSeparators(link), QDir::toNativeSeparators(f.outside) });
+        if (rc != 0 || !QFileInfo(link).isDir())
+            QSKIP("Could not create a directory junction here.");
+#else
         if (!QFile::link(f.outside, link))
             QSKIP("This system cannot create symbolic links here.");
+#endif
         QCOMPARE(f.check(file(ActionKind::ReadFile, link + QStringLiteral("/secret"))).verdict,
             Verdict::NeedsApproval);
         QCOMPARE(f.check(file(ActionKind::WriteFile, link + QStringLiteral("/new/file"))).verdict,

@@ -152,7 +152,11 @@ bool ProviderSettingsDialog::persist()
     QString error;
     if (m_savePath.isEmpty() || m_registry->save(m_savePath, &error))
         return true;
-    QMessageBox::warning(this, tr("Providers"), error);
+    // Only interrupt the user when the dialog is on screen; a hidden dialog
+    // (or a test) must never block on a message box.
+    if (isVisible())
+        QMessageBox::warning(this, tr("Providers"), error);
+    qWarning("Could not save providers: %s", qPrintable(error));
     return false;
 }
 
