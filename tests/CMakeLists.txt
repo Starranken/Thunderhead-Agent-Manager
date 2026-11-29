@@ -9,5 +9,7 @@ function(thunderhead_add_test name)
 endfunction()
 
 thunderhead_add_test(tst_appinfo LIBS thunderhead_core)
+thunderhead_add_test(tst_workspace LIBS thunderhead_core)
+thunderhead_add_test(tst_workspacestore LIBS thunderhead_core)
 thunderhead_add_test(tst_mainwindow LIBS thunderhead_gui)
 thunderhead_add_test(tst_worldview LIBS thunderhead_gui)

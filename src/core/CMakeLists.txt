@@ -6,6 +6,18 @@ configure_file(BuildInfo.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/core/BuildI
 add_library(thunderhead_core STATIC
     AppInfo.h
     AppInfo.cpp
+    memory/ProjectMemory.h
+    memory/ProjectMemory.cpp
+    model/Entities.h
+    model/Entities.cpp
+    model/ExampleWorkspace.h
+    model/ExampleWorkspace.cpp
+    model/Workspace.h
+    model/Workspace.cpp
+    persistence/JsonCodec.h
+    persistence/JsonCodec.cpp
+    persistence/WorkspaceStore.h
+    persistence/WorkspaceStore.cpp
 )
 
 target_include_directories(thunderhead_core

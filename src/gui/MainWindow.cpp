@@ -1,12 +1,19 @@
 #include "gui/MainWindow.h"
 
 #include "core/AppInfo.h"
+#include "core/model/ExampleWorkspace.h"
+#include "core/model/Workspace.h"
+#include "core/persistence/WorkspaceStore.h"
 #include "gui/PlaceholderPanel.h"
 #include "gui/WorldView.h"
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDir>
 #include <QDockWidget>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
@@ -14,9 +21,20 @@
 
 namespace thunderhead::gui {
 
+using core::Workspace;
+using core::WorkspaceStore;
+
 namespace {
 
 constexpr int kLayoutVersion = 1; // bump when dock layout changes incompatibly
+constexpr const char* kLastWorkspaceKey = "workspace/lastDir";
+
+bool fail(QString* error, const QString& message)
+{
+    if (error)
+        *error = message;
+    return false;
+}
 
 } // namespace
 
@@ -25,21 +43,18 @@ MainWindow::MainWindow(QWidget* parent)
     , m_worldView(new WorldView(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
-    setWindowTitle(core::AppInfo::name());
     resize(1440, 900);
     setCentralWidget(m_worldView);
     setDockNestingEnabled(true);
 
     addPanelDock(kChatDock, tr("Thunderhead"),
         new PlaceholderPanel(tr("Thunderhead chat"),
-            tr("Talk to the Thunderhead, give it goals and answer its "
-               "approval requests."),
+            tr("Talk to the Thunderhead, give it goals and answer its approval requests."),
             QStringLiteral("M5")),
         Qt::RightDockWidgetArea);
     addPanelDock(kInspectorDock, tr("Agent Inspector"),
         new PlaceholderPanel(tr("Agent inspector"),
-            tr("Click an agent to see its task, state, live output, "
-               "tool calls and errors."),
+            tr("Click an agent to see its task, state, live output, tool calls and errors."),
             QStringLiteral("M2/M4")),
         Qt::RightDockWidgetArea);
     addPanelDock(kBoardDock, tr("Project Board"),
@@ -48,14 +63,13 @@ MainWindow::MainWindow(QWidget* parent)
         Qt::BottomDockWidgetArea);
     addPanelDock(kApprovalsDock, tr("Approvals"),
         new PlaceholderPanel(tr("Approvals"),
-            tr("Requests waiting for your decision: spending, remote "
-               "pushes, new teams and other real-world actions."),
+            tr("Requests waiting for your decision: spending, remote pushes, new teams and other "
+               "real-world actions."),
             QStringLiteral("M3")),
         Qt::BottomDockWidgetArea);
     addPanelDock(kSpendingDock, tr("Spending"),
         new PlaceholderPanel(tr("Spending"),
-            tr("Central spending total, with a view for each provider, "
-               "project and agent."),
+            tr("Central spending total, with a view for each provider, project and agent."),
             QStringLiteral("M3")),
         Qt::BottomDockWidgetArea);
 
@@ -64,8 +78,17 @@ MainWindow::MainWindow(QWidget* parent)
     findChild<QDockWidget*>(kChatDock)->raise();
 
     createMenus();
+
+    m_summaryLabel = new QLabel(this);
+    m_summaryLabel->setObjectName(QStringLiteral("workspaceSummary"));
+    statusBar()->addPermanentWidget(m_summaryLabel);
     statusBar()->showMessage(tr("Ready · v%1").arg(core::AppInfo::versionString()));
+
+    updateWindowTitle();
+    updateSummary();
 }
+
+MainWindow::~MainWindow() = default;
 
 QDockWidget* MainWindow::addPanelDock(
     const char* objectName, const QString& title, QWidget* content, Qt::DockWidgetArea area)
@@ -81,12 +104,27 @@ QDockWidget* MainWindow::addPanelDock(
 void MainWindow::createMenus()
 {
     QMenu* fileMenu = menuBar()->addMenu(tr("&File"));
+    fileMenu->setObjectName(QStringLiteral("menu.file"));
 
-    // Workspace actions arrive with persistence in M1; shown now so the menu is complete.
-    for (const QString& label : { tr("&New Workspace"), tr("&Open Workspace..."), tr("&Save") }) {
-        QAction* action = fileMenu->addAction(label);
-        action->setEnabled(false);
-    }
+    QAction* newAction = fileMenu->addAction(
+        tr("&New Workspace..."), this, [this] { newWorkspaceInteractive(false); });
+    newAction->setObjectName(QStringLiteral("action.newWorkspace"));
+    newAction->setShortcut(QKeySequence::New);
+
+    QAction* exampleAction = fileMenu->addAction(
+        tr("New &Example Workspace..."), this, [this] { newWorkspaceInteractive(true); });
+    exampleAction->setObjectName(QStringLiteral("action.newExampleWorkspace"));
+
+    QAction* openAction = fileMenu->addAction(
+        tr("&Open Workspace..."), this, &MainWindow::openWorkspaceInteractive);
+    openAction->setObjectName(QStringLiteral("action.openWorkspace"));
+    openAction->setShortcut(QKeySequence::Open);
+
+    m_saveAction = fileMenu->addAction(tr("&Save"), this, &MainWindow::saveWorkspaceInteractive);
+    m_saveAction->setObjectName(QStringLiteral("action.saveWorkspace"));
+    m_saveAction->setShortcut(QKeySequence::Save);
+    m_saveAction->setEnabled(false);
+
     fileMenu->addSeparator();
     QAction* quit = fileMenu->addAction(tr("&Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
@@ -109,6 +147,201 @@ void MainWindow::showAbout()
            "<p>Licensed under the Apache License 2.0.<br><a href=\"%3\">%3</a></p>")
             .arg(core::AppInfo::name(), core::AppInfo::versionString(), core::AppInfo::homepage()));
 }
+
+// ------------------------------------------------------------------ Workspace
+
+bool MainWindow::createWorkspace(
+    const QString& name, const QString& dir, bool example, QString* error)
+{
+    if (name.trimmed().isEmpty())
+        return fail(error, tr("A workspace needs a name."));
+    if (WorkspaceStore::isWorkspaceDir(dir))
+        return fail(
+            error, tr("%1 already contains a workspace.").arg(QDir::toNativeSeparators(dir)));
+
+    std::unique_ptr<Workspace> workspace = example ? core::createExampleWorkspace(name.trimmed())
+                                                   : Workspace::createDefault(name.trimmed());
+    if (!WorkspaceStore::save(*workspace, dir, error))
+        return false;
+    setWorkspace(std::move(workspace), dir);
+    return true;
+}
+
+bool MainWindow::openWorkspace(const QString& dir, QString* error)
+{
+    WorkspaceStore::LoadResult result = WorkspaceStore::load(dir);
+    if (!result.ok())
+        return fail(error, result.error);
+    setWorkspace(std::move(result.workspace), dir);
+    return true;
+}
+
+bool MainWindow::saveWorkspace(QString* error)
+{
+    if (!m_workspace)
+        return fail(error, tr("No workspace is open."));
+    if (!WorkspaceStore::save(*m_workspace, m_workspaceDir, error))
+        return false;
+    setModified(false);
+    statusBar()->showMessage(tr("Saved %1").arg(m_workspace->name()), 4000);
+    return true;
+}
+
+void MainWindow::openStartupWorkspace()
+{
+    const QString last = QSettings().value(QLatin1String(kLastWorkspaceKey)).toString();
+    QString error;
+    if (!last.isEmpty() && openWorkspace(last, &error))
+        return;
+    if (!last.isEmpty()) {
+        statusBar()->showMessage(tr("Could not reopen the last workspace: %1")
+                                     .arg(error.section(QLatin1Char('\n'), 0, 0)),
+            10000);
+    }
+
+    // First run (or the last workspace is gone): use the default workspace,
+    // creating it if needed.
+    const QString name = tr("My Workspace");
+    const QString dir = WorkspaceStore::defaultDirFor(name);
+    if (WorkspaceStore::isWorkspaceDir(dir) ? openWorkspace(dir, &error)
+                                            : createWorkspace(name, dir, false, &error))
+        return;
+    QMessageBox::warning(this, tr("Workspace"),
+        tr("Could not open or create a workspace in %1:\n\n%2")
+            .arg(QDir::toNativeSeparators(dir), error));
+}
+
+void MainWindow::setWorkspace(std::unique_ptr<Workspace> workspace, const QString& dir)
+{
+    m_workspace = std::move(workspace);
+    m_workspaceDir = QDir(dir).absolutePath();
+    connect(m_workspace.get(), &Workspace::changed, this, [this] {
+        setModified(true);
+        updateSummary();
+    });
+    m_saveAction->setEnabled(true);
+    rememberWorkspaceDir(m_workspaceDir);
+    setModified(false);
+    updateWindowTitle();
+    updateSummary();
+}
+
+void MainWindow::setModified(bool modified)
+{
+    m_modified = modified;
+    setWindowModified(modified);
+}
+
+void MainWindow::updateWindowTitle()
+{
+    // "[*]" is where Qt shows the unsaved-changes marker.
+    if (m_workspace)
+        setWindowTitle(tr("%1[*] — %2").arg(m_workspace->name(), core::AppInfo::name()));
+    else
+        setWindowTitle(core::AppInfo::name());
+}
+
+void MainWindow::updateSummary()
+{
+    if (!m_workspace) {
+        m_summaryLabel->setText(tr("No workspace"));
+        return;
+    }
+    // The Thunderhead's room is not counted: it is always there.
+    m_summaryLabel->setText(tr("%1 · %2 project rooms · %3 agents · %4 tasks")
+                                .arg(m_workspace->name())
+                                .arg(m_workspace->rooms().size() - 1)
+                                .arg(m_workspace->agents().size())
+                                .arg(m_workspace->tasks().size()));
+    m_summaryLabel->setToolTip(QDir::toNativeSeparators(m_workspaceDir));
+}
+
+void MainWindow::rememberWorkspaceDir(const QString& dir) const
+{
+    QSettings().setValue(QLatin1String(kLastWorkspaceKey), dir);
+}
+
+// ------------------------------------------------------------------ File menu
+
+void MainWindow::newWorkspaceInteractive(bool example)
+{
+    if (!confirmDiscardOrSave())
+        return;
+
+    bool ok = false;
+    const QString name
+        = QInputDialog::getText(this, example ? tr("New Example Workspace") : tr("New Workspace"),
+            tr("Workspace name:"), QLineEdit::Normal, example ? tr("Example") : QString(), &ok)
+              .trimmed();
+    if (!ok || name.isEmpty())
+        return;
+
+    const QString dir = WorkspaceStore::defaultDirFor(name);
+    if (WorkspaceStore::isWorkspaceDir(dir)) {
+        const auto answer = QMessageBox::question(this, tr("Workspace exists"),
+            tr("A workspace named \"%1\" already exists. Open it instead?").arg(name));
+        if (answer == QMessageBox::Yes) {
+            QString error;
+            if (!openWorkspace(dir, &error))
+                QMessageBox::warning(this, tr("Open Workspace"), error);
+        }
+        return;
+    }
+
+    QString error;
+    if (!createWorkspace(name, dir, example, &error))
+        QMessageBox::warning(this, tr("New Workspace"), error);
+}
+
+void MainWindow::openWorkspaceInteractive()
+{
+    if (!confirmDiscardOrSave())
+        return;
+
+    QDir().mkpath(WorkspaceStore::workspacesRoot());
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, tr("Open Workspace Folder"), WorkspaceStore::workspacesRoot());
+    if (dir.isEmpty())
+        return;
+    if (!WorkspaceStore::isWorkspaceDir(dir)) {
+        QMessageBox::warning(this, tr("Open Workspace"),
+            tr("%1 does not contain a workspace (no workspace.json).")
+                .arg(QDir::toNativeSeparators(dir)));
+        return;
+    }
+
+    QString error;
+    if (!openWorkspace(dir, &error))
+        QMessageBox::warning(this, tr("Open Workspace"), error);
+}
+
+void MainWindow::saveWorkspaceInteractive()
+{
+    QString error;
+    if (!saveWorkspace(&error))
+        QMessageBox::warning(this, tr("Save Workspace"), error);
+}
+
+bool MainWindow::confirmDiscardOrSave()
+{
+    if (!m_workspace || !m_modified)
+        return true;
+    const auto answer = QMessageBox::question(this, tr("Unsaved changes"),
+        tr("Save changes to \"%1\"?").arg(m_workspace->name()),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Cancel)
+        return false;
+    if (answer == QMessageBox::Save) {
+        QString error;
+        if (!saveWorkspace(&error)) {
+            QMessageBox::warning(this, tr("Save Workspace"), error);
+            return false;
+        }
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------ Layout
 
 void MainWindow::restoreLayout()
 {
@@ -133,6 +366,10 @@ void MainWindow::saveLayout() const
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (!confirmDiscardOrSave()) {
+        event->ignore();
+        return;
+    }
     saveLayout();
     event->accept();
 }
