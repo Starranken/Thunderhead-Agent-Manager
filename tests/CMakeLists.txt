@@ -2,6 +2,9 @@
 function(thunderhead_add_test name)
     cmake_parse_arguments(ARG "" "" "LIBS" ${ARGN})
     qt_add_executable(${name} ${name}.cpp)
+    # Console programs on Windows, so test output reaches CTest and the CI log
+    # (qt_standard_project_setup makes executables GUI programs by default).
+    set_target_properties(${name} PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(${name} PRIVATE Qt6::Test thunderhead_warnings ${ARG_LIBS})
     add_test(NAME ${name} COMMAND ${name})
     # GUI tests run without a display (CI, SSH sessions).

@@ -42,6 +42,49 @@ bool isRemoteWrite(const QString& gitAction)
     return gitAction == QLatin1String("push");
 }
 
+#ifdef Q_OS_WIN
+// Follows directory junctions and symbolic links in an existing path, one
+// component at a time. Shortcuts (.lnk) are deliberately not followed: the
+// file system does not follow them either, so a path through a shortcut is
+// just a file. Returns an empty string after too many links (a loop).
+QString followWindowsLinks(const QString& existingPath)
+{
+    QString path = QDir::fromNativeSeparators(existingPath);
+    if (path.startsWith(QLatin1String("//")))
+        return path; // UNC paths: left to canonicalFilePath()
+    for (int hops = 0; hops < 40; ++hops) {
+        const QStringList parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        // Keep the root: "/" for rooted paths; a drive ("C:") becomes "C:/".
+        QString current = path.startsWith(QLatin1Char('/')) ? QStringLiteral("/") : QString();
+        bool followed = false;
+        for (qsizetype i = 0; i < parts.size(); ++i) {
+            if (current.isEmpty())
+                current = parts.at(i) + QLatin1Char('/');
+            else
+                current += (current.endsWith(QLatin1Char('/')) ? QString() : QStringLiteral("/"))
+                    + parts.at(i);
+            const QFileInfo info(current);
+            QString target;
+            if (info.isJunction())
+                target = info.junctionTarget();
+            else if (info.isSymbolicLink())
+                target = info.symLinkTarget();
+            if (target.isEmpty())
+                continue;
+            // Restart from the link's target plus whatever came after it.
+            QStringList rest = parts.mid(i + 1);
+            rest.prepend(QDir::fromNativeSeparators(target));
+            path = QDir::cleanPath(rest.join(QLatin1Char('/')));
+            followed = true;
+            break;
+        }
+        if (!followed)
+            return current.isEmpty() ? path : QDir::cleanPath(current);
+    }
+    return {};
+}
+#endif
+
 // "pytest" or "pytest.exe" -> "pytest"; anything with a path is not a bare name.
 QString bareProgramName(const QString& program)
 {
@@ -195,6 +238,14 @@ QString PermissionEnforcer::resolvePath(const QString& path, const QString& base
         missing.prepend(info.fileName());
         existing = parent;
     }
+#ifdef Q_OS_WIN
+    // canonicalFilePath() does not reliably follow NTFS junctions, which
+    // anyone can create without admin rights, so follow those (and real
+    // symlinks) ourselves first.
+    existing = followWindowsLinks(existing);
+    if (existing.isEmpty())
+        return {};
+#endif
     QString resolved = QFileInfo(existing).canonicalFilePath();
     if (resolved.isEmpty())
         resolved = existing;
