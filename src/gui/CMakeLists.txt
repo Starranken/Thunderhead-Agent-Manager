@@ -8,6 +8,24 @@ add_library(thunderhead_gui STATIC
     WorldView.cpp
     PlaceholderPanel.h
     PlaceholderPanel.cpp
+    panels/AgentInspector.h
+    panels/AgentInspector.cpp
+    panels/DebugPanel.h
+    panels/DebugPanel.cpp
+    panels/ProjectBoardWidget.h
+    panels/ProjectBoardWidget.cpp
+    world/AgentSprite.h
+    world/AgentSprite.cpp
+    world/HallwayItem.h
+    world/HallwayItem.cpp
+    world/PixelArt.h
+    world/PixelArt.cpp
+    world/RoomItem.h
+    world/RoomItem.cpp
+    world/ThunderheadSprite.h
+    world/ThunderheadSprite.cpp
+    world/WorldScene.h
+    world/WorldScene.cpp
 )
 
 target_link_libraries(thunderhead_gui

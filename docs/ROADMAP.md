@@ -8,7 +8,7 @@ review.
 
 ## v1 milestones
 
-### M0 — Project skeleton
+### M0 — Project skeleton (done)
 - CMake project, presets for Windows (MSVC) and Linux, Qt 6 found and linked.
 - Empty `MainWindow` with dock placeholders.
 - `thunderhead_core` library and a Qt Test target with one passing test.
@@ -17,14 +17,14 @@ review.
 
 **Done when:** CI is green on both OSes and the window opens.
 
-### M1 — Domain model and persistence
+### M1 — Domain model and persistence (done)
 - Workspace, Project/Room, Agent, Role, Task, Hallway, PermissionProfile.
 - Save and load `workspace.json`; board files; project `memory.md`.
 - Unit tests for round-tripping and validation.
 
 **Done when:** a workspace with rooms, agents, and tasks survives save → restart → load.
 
-### M2 — The world view
+### M2 — The world view (done)
 - Pixel-art scene: the Thunderhead's room, project rooms, hallways, generated placeholder sprites.
 - Agent sprites with state animations; walking along hallways between rooms.
 - Data packets moving along hallways.
@@ -34,6 +34,9 @@ review.
 
 **Done when:** the world reflects the model live and every animation can be triggered from the
 debug panel.
+
+Also delivered in M2: the Thunderhead drawn in its room, doorways, right-click menus to create and
+edit rooms and hallways, and an editable project board.
 
 ### M3 — Safety core
 - `PermissionEnforcer` (paths, commands, git actions, spend limits).
