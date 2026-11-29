@@ -17,7 +17,9 @@ public:
     void writeSecret(const QString& key, const QString& value, DoneCallback done) override;
     void deleteSecret(const QString& key, DoneCallback done) override;
 
-    // The service name entries are filed under in the OS store.
+    // The service name entries are filed under in the OS store. Entry names
+    // are "<service name>/<key>", e.g. in Windows Credential Manager:
+    // "Thunderhead Agent Manager/provider/openai/api-key".
     static QString serviceName();
 };
 

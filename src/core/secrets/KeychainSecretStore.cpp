@@ -16,6 +16,15 @@ template <typename Job> Job* makeJob(QObject* parent)
     return job;
 }
 
+// Entry names carry the app's name. On Windows QtKeychain uses the key alone
+// as the credential's name, so without this our "provider/openai/api-key"
+// could clash with another app's entry, and would be hard to find in
+// Credential Manager.
+QString entryName(const QString& key)
+{
+    return KeychainSecretStore::serviceName() + QLatin1Char('/') + key;
+}
+
 } // namespace
 
 KeychainSecretStore::KeychainSecretStore(QObject* parent)
@@ -47,7 +56,7 @@ QString KeychainSecretStore::backendName() const
 void KeychainSecretStore::readSecret(const QString& key, ReadCallback done)
 {
     auto* job = makeJob<QKeychain::ReadPasswordJob>(this);
-    job->setKey(key);
+    job->setKey(entryName(key));
     connect(job, &QKeychain::Job::finished, this, [done](QKeychain::Job* finished) {
         auto* read = static_cast<QKeychain::ReadPasswordJob*>(finished);
         if (read->error() == QKeychain::NoError)
@@ -61,7 +70,7 @@ void KeychainSecretStore::readSecret(const QString& key, ReadCallback done)
 void KeychainSecretStore::writeSecret(const QString& key, const QString& value, DoneCallback done)
 {
     auto* job = makeJob<QKeychain::WritePasswordJob>(this);
-    job->setKey(key);
+    job->setKey(entryName(key));
     job->setTextData(value);
     connect(job, &QKeychain::Job::finished, this, [done](QKeychain::Job* finished) {
         done(finished->error() == QKeychain::NoError, finished->errorString());
@@ -72,7 +81,7 @@ void KeychainSecretStore::writeSecret(const QString& key, const QString& value, 
 void KeychainSecretStore::deleteSecret(const QString& key, DoneCallback done)
 {
     auto* job = makeJob<QKeychain::DeletePasswordJob>(this);
-    job->setKey(key);
+    job->setKey(entryName(key));
     connect(job, &QKeychain::Job::finished, this, [done](QKeychain::Job* finished) {
         // Deleting something that is not there counts as done.
         const bool ok = finished->error() == QKeychain::NoError
