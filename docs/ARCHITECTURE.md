@@ -331,6 +331,20 @@ troubleshooting.
 Project memory is kept in app data rather than inside the project folder, so a GitHub-repo
 project is not polluted with app files. Exporting it into the project is an option.
 
+Details (implemented in M1, `src/core/persistence/WorkspaceStore`):
+
+- A workspace folder can live anywhere; `<app data>/workspaces/` is only the default. The app
+  reopens the last workspace on start, and creates "My Workspace" on first run.
+- Every file is written atomically (temporary file, then rename). `workspace.json` is written
+  last, so an interrupted save leaves the previous one intact.
+- Each file carries a `formatVersion`. A file from a newer app version is refused with a clear
+  message rather than half-read.
+- Ids are limited to `[A-Za-z0-9_-]`, 1–64 characters, because room ids become folder names. A
+  file with an id such as `../x` is rejected.
+- Folders of rooms that were removed are never deleted automatically; they are ignored on load.
+- `memory.md` is created once from a template and never overwritten by saving. Only its writers
+  (the Thunderhead, from M5) change it.
+
 ## 11. GUI
 
 | Component | Qt building blocks | Purpose |

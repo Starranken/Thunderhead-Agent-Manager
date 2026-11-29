@@ -11,7 +11,8 @@ pixel-art world.
   you before any real-world action.
 - Secrets stay on your machine, in the operating system's credential store.
 
-**Status:** early development (milestone M0: project skeleton). See
+**Status:** early development. M0 (project skeleton) is done; M1 (data model and saving) is in
+progress. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Platforms: Windows and Linux first; macOS later.

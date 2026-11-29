@@ -16,6 +16,7 @@ int main(int argc, char* argv[])
     thunderhead::gui::MainWindow window;
     window.restoreLayout();
     window.show();
+    window.openStartupWorkspace();
 
     return QApplication::exec();
 }
