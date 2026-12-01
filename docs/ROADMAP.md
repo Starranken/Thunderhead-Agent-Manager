@@ -52,7 +52,7 @@ with "Always Allow", `SpendLedger` in SQLite, `ProviderRegistry` (Settings → P
 `SecretStore` on QtKeychain with no plain-text fallback, and Pause All Agents. The debug panel can
 fake approval requests and model calls.
 
-### M4 — Providers and tools
+### M4 — Providers and tools (done)
 - `IProvider` interface.
 - **OpenAI-compatible** adapter for **Ollama** and **PolyStrata**: streaming chat, tool calling,
   per-provider concurrency limits and request queue, Ollama model listing. Verify PolyStrata's
@@ -67,11 +67,10 @@ fake approval requests and model calls.
 and the inspector shows it working.
 
 Status: built and tested against a scripted fake server and a fake Claude Code CLI on Windows and
-Linux. Still to do: run against real Ollama, PolyStrata and Claude Code on the target machine.
-Claude Code permission requests are refused in print mode until the M5 MCP server routes them to
-the Approvals panel.
+Linux, and confirmed on the target machine: an agent completed tasks on both PolyStrata and Claude
+Code.
 
-### M5 — The Thunderhead
+### M5 — The Thunderhead (done)
 - Local MCP server (localhost, token) with the management tools and the approval hook.
 - Thunderhead process (Claude Code + charter + MCP config + resume).
 - Chat panel; event-driven wake-ups with batching.
@@ -80,6 +79,14 @@ the Approvals panel.
 
 **Done when:** you can ask the Thunderhead in chat to do something, and it creates tasks, assigns
 agents, and reports back.
+
+Delivered: the local MCP server (a token per process) with 17 management tools, the Thunderhead
+as a resumable Claude Code session with no tools of its own beyond them, the chat panel with
+inline approval cards, wake-ups on task results and agents' questions (batched), the message bus
+with digest and veto, project memory updated from finished tasks, and Claude Code agents'
+permission prompts routed to the Approvals panel. Tested end to end with a stand-in for Claude
+Code that calls the real MCP server. To check on the target machine: the Thunderhead on your
+subscription, and a Claude Code agent's permission prompt.
 
 ### M6 — Example project and polish
 - Built-in example: "write and test a small Python script in a local folder".

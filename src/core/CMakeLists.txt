@@ -6,6 +6,12 @@ configure_file(BuildInfo.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/core/BuildI
 add_library(thunderhead_core STATIC
     AppInfo.h
     AppInfo.cpp
+    bus/MessageBus.h
+    bus/MessageBus.cpp
+    mcp/HttpServer.h
+    mcp/HttpServer.cpp
+    mcp/McpServer.h
+    mcp/McpServer.cpp
     memory/ProjectMemory.h
     memory/ProjectMemory.cpp
     model/Entities.h
@@ -46,6 +52,16 @@ add_library(thunderhead_core STATIC
     secrets/SecretStore.cpp
     spending/SpendLedger.h
     spending/SpendLedger.cpp
+    thunderhead/ChatLog.h
+    thunderhead/ChatLog.cpp
+    thunderhead/ManagementTools.h
+    thunderhead/ManagementTools.cpp
+    thunderhead/PermissionBridge.h
+    thunderhead/PermissionBridge.cpp
+    thunderhead/Thunderhead.h
+    thunderhead/Thunderhead.cpp
+    thunderhead/ThunderheadSession.h
+    thunderhead/ThunderheadSession.cpp
     tools/ToolRuntime.h
     tools/ToolRuntime.cpp
 )

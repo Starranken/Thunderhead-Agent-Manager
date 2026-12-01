@@ -13,6 +13,8 @@ namespace thunderhead::core {
 class ActivityMonitor;
 class ApprovalQueue;
 class ChatProvider;
+class McpServer;
+class MessageBus;
 class ProviderRegistry;
 class SafetySwitch;
 class SpendLedger;
@@ -46,6 +48,11 @@ public:
     void setProviderFactory(ProviderFactory factory) { m_factory = std::move(factory); }
     ToolRuntime* toolRuntime() const { return m_tools; }
 
+    // Set by the Thunderhead: the MCP server Claude Code agents ask through,
+    // and the bus for messages (handed to agents when they start a task).
+    void setMcpServer(McpServer* server);
+    void setMessageBus(MessageBus* bus);
+
 signals:
     void runStarted(const QString& agentId, const QString& taskId);
     void runEnded(const QString& agentId, const QString& taskId,
@@ -66,6 +73,8 @@ private:
     ProviderFactory m_factory;
     QHash<QString, ChatProvider*> m_chatProviders; // by provider id
     QHash<QString, TaskRun*> m_runs; // by agent id
+    QPointer<McpServer> m_mcp;
+    QPointer<MessageBus> m_bus;
 };
 
 } // namespace thunderhead::core

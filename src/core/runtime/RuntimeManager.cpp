@@ -1,5 +1,7 @@
 #include "core/runtime/RuntimeManager.h"
 
+#include "core/bus/MessageBus.h"
+#include "core/mcp/McpServer.h"
 #include "core/model/Workspace.h"
 #include "core/providers/OpenAICompatibleProvider.h"
 #include "core/providers/ProviderRegistry.h"
@@ -122,7 +124,20 @@ bool RuntimeManager::startTask(const QString& taskId, QString* error)
             tr("Running agents on pay-per-use API keys arrives after v1. Use a local model "
                "or Claude Code with your subscription."));
 
-    RunSetup setup { &m_workspace, m_workspaceDir, m_monitor, m_ledger, agent->id, task->id };
+    RunSetup setup { &m_workspace, m_workspaceDir, m_monitor, m_ledger, agent->id, task->id, m_mcp,
+        {} };
+    if (m_bus) {
+        // Messages waiting in the room go to whoever starts work there next.
+        for (const HallwayEvent& e : m_bus->takeInbox(task->roomId)) {
+            const Agent* sender = m_workspace.agent(e.senderId);
+            const Room* from = m_workspace.room(e.fromRoomId);
+            setup.inbox << tr("From %1 (%2): %3")
+                               .arg(e.senderId == Workspace::thunderheadRoomId()
+                                       ? tr("the Thunderhead")
+                                       : (sender ? sender->name : e.senderId),
+                                   from ? from->name : e.fromRoomId, e.text);
+        }
+    }
     TaskRun* run = nullptr;
     switch (provider->kind) {
     case ProviderKind::ClaudeCode:
@@ -179,6 +194,17 @@ void RuntimeManager::onRunEnded(TaskRun* run, RunOutcome outcome, const QString&
         m_workspace.updateTask(updated);
     }
     emit runEnded(agentId, taskId, outcome, summary);
+}
+
+void RuntimeManager::setMcpServer(McpServer* server)
+{
+    m_mcp = server;
+}
+
+void RuntimeManager::setMessageBus(MessageBus* bus)
+{
+    m_bus = bus;
+    m_tools->setMessageBus(bus);
 }
 
 void RuntimeManager::stopAgent(const QString& agentId, const QString& why)

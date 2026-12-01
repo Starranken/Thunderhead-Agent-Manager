@@ -15,6 +15,7 @@ namespace thunderhead::core {
 
 class ActivityMonitor;
 class ApprovalQueue;
+class MessageBus;
 class SafetySwitch;
 class SpendLedger;
 class Workspace;
@@ -62,9 +63,13 @@ public:
     ~ToolRuntime() override;
 
     // The tool definitions for a role's default tools, plus the task tools
-    // every agent has (complete_task, block_task). Messaging between agents
-    // arrives with the message bus (M5).
-    static QList<ToolSpec> specsFor(const QStringList& roleTools);
+    // every agent has (complete_task, block_task), plus send_message and
+    // ask_thunderhead when `messaging` is on.
+    static QList<ToolSpec> specsFor(const QStringList& roleTools, bool messaging = false);
+
+    // The hallways, for send_message and ask_thunderhead (null: no messaging).
+    void setMessageBus(MessageBus* bus);
+    bool hasMessaging() const;
 
     using Done = std::function<void(const ToolOutcome& outcome)>;
     // Runs one tool call. `done` is called exactly once, possibly much later
@@ -96,6 +101,7 @@ private:
     QPointer<ApprovalQueue> m_approvals;
     const SafetySwitch* m_safety;
     const SpendLedger* m_ledger;
+    QPointer<MessageBus> m_bus;
 
     // Calls in flight: waiting for approval, or running a process.
     QHash<QString, std::shared_ptr<Pending>> m_pending; // by key

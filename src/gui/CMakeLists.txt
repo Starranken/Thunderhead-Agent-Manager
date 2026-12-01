@@ -6,14 +6,14 @@ add_library(thunderhead_gui STATIC
     MainWindow.cpp
     WorldView.h
     WorldView.cpp
-    PlaceholderPanel.h
-    PlaceholderPanel.cpp
     dialogs/AgentDialog.h
     dialogs/AgentDialog.cpp
     dialogs/ProviderSettingsDialog.h
     dialogs/ProviderSettingsDialog.cpp
     panels/AgentInspector.h
     panels/AgentInspector.cpp
+    panels/ApprovalCard.h
+    panels/ApprovalCard.cpp
     panels/ApprovalPanel.h
     panels/ApprovalPanel.cpp
     panels/SpendingView.h
@@ -22,6 +22,8 @@ add_library(thunderhead_gui STATIC
     panels/DebugPanel.cpp
     panels/ProjectBoardWidget.h
     panels/ProjectBoardWidget.cpp
+    panels/ThunderheadChat.h
+    panels/ThunderheadChat.cpp
     world/AgentSprite.h
     world/AgentSprite.cpp
     world/HallwayItem.h

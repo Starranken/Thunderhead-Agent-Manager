@@ -4,6 +4,9 @@
 
 #include <QHash>
 #include <QQueue>
+#include <QRect>
+
+#include <algorithm>
 
 namespace thunderhead::core {
 
@@ -50,6 +53,54 @@ QString hallwayBetween(const Workspace& workspace, const QString& roomA, const Q
             return h.id;
     }
     return {};
+}
+
+QSize roomSizeInTiles(bool thunderheadRoom)
+{
+    return thunderheadRoom ? QSize(14, 10) : QSize(12, 8);
+}
+
+QPoint freeRoomPosition(const Workspace& workspace, const QString& near)
+{
+    const Room* center = workspace.room(near.isEmpty() ? Workspace::thunderheadRoomId() : near);
+    const QPoint origin = center ? center->position : QPoint(0, 0);
+    constexpr int kStepX = 18; // room width plus room for a hallway
+    constexpr int kStepY = 14;
+    constexpr int kGap = 3;
+
+    QList<QRect> taken;
+    for (const Room& room : workspace.rooms()) {
+        const QSize size = roomSizeInTiles(room.kind == RoomKind::Thunderhead);
+        taken << QRect(room.position, size).adjusted(-kGap, -kGap, kGap, kGap);
+    }
+    const QSize size = roomSizeInTiles(false);
+    for (int ring = 1; ring <= 12; ++ring) {
+        QList<QPoint> candidates;
+        for (int dx = -ring; dx <= ring; ++dx) {
+            for (int dy = -ring; dy <= ring; ++dy) {
+                if (qMax(qAbs(dx), qAbs(dy)) == ring)
+                    candidates << QPoint(origin.x() + dx * kStepX, origin.y() + dy * kStepY);
+            }
+        }
+        // Nearest first; ties broken east, then south, so layouts are stable.
+        std::stable_sort(candidates.begin(), candidates.end(), [origin](QPoint a, QPoint b) {
+            const int da = (a - origin).manhattanLength();
+            const int db = (b - origin).manhattanLength();
+            if (da != db)
+                return da < db;
+            if (a.x() != b.x())
+                return a.x() > b.x();
+            return a.y() > b.y();
+        });
+        for (const QPoint& p : std::as_const(candidates)) {
+            const QRect rect(p, size);
+            const bool free = std::none_of(taken.cbegin(), taken.cend(),
+                [&rect](const QRect& r) { return r.intersects(rect); });
+            if (free)
+                return p;
+        }
+    }
+    return origin + QPoint(kStepX * 13, 0); // far out, but never on top of anything
 }
 
 } // namespace thunderhead::core

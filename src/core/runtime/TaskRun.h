@@ -3,12 +3,14 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
 namespace thunderhead::core {
 
 class ActivityMonitor;
+class McpServer;
 class SpendLedger;
 class Workspace;
 struct Agent;
@@ -33,6 +35,11 @@ struct RunSetup {
     SpendLedger* ledger = nullptr;
     QString agentId;
     QString taskId;
+    // The local MCP server, for Claude Code agents' permission prompts and
+    // messages (null: none, and those agents cannot ask).
+    McpServer* mcp = nullptr;
+    // Hallway messages waiting in the task's room, handed to the agent.
+    QStringList inbox;
 };
 
 // One agent working on one task, start to finish. Subclasses drive a
@@ -70,9 +77,11 @@ private:
 
 // The instructions every agent gets, whatever its provider.
 namespace TaskPrompt {
+// `messaging`: the agent has send_message and ask_thunderhead.
 QString system(const Workspace& workspace, const QString& workspaceDir, const Agent& agent,
-    const Room& room, bool viaClaudeCode);
-QString task(const Task& task);
+    const Room& room, bool viaClaudeCode, bool messaging = false);
+// The task, followed by any messages that arrived in the room.
+QString task(const Task& task, const QStringList& inbox = {});
 } // namespace TaskPrompt
 
 // Collects streamed text and hands it on as whole lines.

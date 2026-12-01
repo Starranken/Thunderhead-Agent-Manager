@@ -121,18 +121,22 @@ login. The app launches it with:
 - `-p --input-format stream-json --output-format stream-json --verbose` — a persistent,
   bidirectional JSON event stream over stdin/stdout. The app writes user turns and reads
   assistant text, tool calls, and results.
-- `--mcp-config <generated file>` and `--strict-mcp-config` — connects it **only** to the app's
-  local MCP server (section 8), which exposes the management tools.
-- `--allowedTools` limited to the Thunderhead's MCP tools plus read-only built-ins. It does not
-  edit files or run commands itself; it delegates.
-- `--permission-prompt-tool` set to the app's approval tool, so anything outside the allowed list
-  is decided by the app, not answered automatically.
-- `--append-system-prompt` containing the Thunderhead's charter (role, rules, approval policy).
-- `--model` set to the most capable model your subscription offers, configurable in Settings.
-- `--resume <session-id>` on restart, so the conversation continues across app launches.
+- `--mcp-config <private temporary file>` and `--strict-mcp-config` — connects it **only** to the
+  app's local MCP server (section 8), which exposes the management tools. The file holds the
+  process's own token and is deleted when the process ends.
+- `--permission-mode dontAsk` with `--allowedTools mcp__thunderhead` — its management tools are
+  allowed, and anything else is refused without asking. `--disallowedTools` also names the
+  built-in tools that edit files, run commands or reach the web. It does not act on files or
+  commands itself; it delegates.
+- `--append-system-prompt-file charter.md` — the Thunderhead's charter (role, rules, approval
+  policy), written by the app at each start.
+- `--model` — `opus` by default, the most capable model on a subscription; Settings →
+  Thunderhead Model changes it.
+- `--session-id <uuid>` the first time and `--resume <uuid>` afterwards, so the conversation
+  continues across app launches. A conversation that cannot be resumed is replaced by a new one.
 
-The working directory is an app-managed folder (`<app data>/thunderhead/`) holding its charter and
-generated config, not any project folder.
+Its working directory is `<workspace>/thunderhead/`, which holds its session id, charter and chat
+history, not any project folder.
 
 > **To verify:** this relies on driving your installed Claude Code CLI under your own login. The
 > app ships no Anthropic credentials and offers no Claude login of its own. Before release, check
@@ -143,18 +147,26 @@ generated config, not any project folder.
 
 | Tool | What it does | Needs your approval |
 |---|---|---|
-| `list_workspace` | Rooms, agents, hallways, boards, recent events | — |
-| `read_project_memory` / `update_project_memory` | Read or update a project's summary | — |
+| `list_workspace` | Rooms, agents, hallways, boards, providers, recent hallway events | — |
+| `read_project_memory` / `update_project_memory` | Read or replace a project's summary (8 KB cap) | — |
 | `create_task` / `update_task` | Edit a project board | — |
-| `assign_task` | Give a task to an agent (moves the agent to the room if needed) | — |
-| `set_agent_permissions` | Set an agent's permission profile | Only if it widens access beyond the project |
-| `create_agent` | Add an agent to an existing team with a role and provider | Yes if the provider costs money |
-| `create_team` | Create a new room/project and hallway | **Always** |
-| `move_agent` | Send an agent down a hallway to another room | — |
-| `send_hallway_message` | Send a message or artifact between rooms | — |
-| `veto_hallway_event` | Block or roll back a hallway transfer | — |
+| `assign_task` | Give a task to an agent and start it (the agent walks to the room if needed) | — |
+| `stop_agent` | Stop an agent's current task | — |
+| `move_agent` | Send an idle agent down the hallways to another room | — |
+| `create_agent` | Add an agent to a team with a role, provider and model | If it is given commands or git actions beyond reading |
+| `set_agent_permissions` | Set an agent's permission profile | If it widens access |
+| `create_team` | Create a new room/project, its hallway and memory | **Always** |
+| `update_project` | Rename a project or change its goal | — |
+| `set_project_folder` | Choose the folder a project's agents work in | **Always** |
+| `send_message` | Send a message along the hallways to a room | — |
+| `veto_message` | Block a message between teams before anyone reads it | — |
 | `request_approval` | Ask you for permission for a real-world action | (it *is* the request) |
 | `report_to_user` | Post a status update in the chat | — |
+
+Agents on Claude Code get three tools on the same server: `approve` (their permission prompt
+tool, section 8), `send_message`, and `ask_thunderhead`. Agents on local models get
+`send_message` and `ask_thunderhead` as ordinary tools. In v1, agents on pay-per-use API keys are
+not offered (they arrive with those providers after v1).
 
 ### 5.3 What wakes the Thunderhead
 
@@ -167,7 +179,27 @@ receives a new turn only when:
 - an approval request it raised is answered, or
 - it is given a notable hallway event (see 7.2).
 
-Events that arrive close together are **batched** into one turn (debounced over a few seconds).
+Events that arrive close together are **batched** into one turn (debounced over three seconds),
+and one turn finishes before the next begins. Events never start the process on their own: until
+you write to it in this session, they are kept for its next turn. Pausing all agents stops it too;
+it picks up the conversation when you next write.
+
+### 5.4 Implementation (M5)
+
+- `Thunderhead` (`src/core/thunderhead`): one per open workspace. It owns the MCP server, the
+  message bus, the management tools and the session, and wires them to the runtime: a finished,
+  failed or blocked task wakes it (and a finished task's summary goes into the project memory);
+  an agent's message to its room wakes it; messages between teams reach it as a digest.
+- `ThunderheadSession`: the Claude Code process, turns, batching, resume, usage (recorded in the
+  ledger under the Thunderhead, billed as a subscription), and the `ChatLog` shown in the chat
+  panel (capped at 300 entries, saved as `chat.json`).
+- `ManagementTools`: the tools in 5.2. Approvals go through the `ApprovalQueue`, with the
+  Thunderhead as the requester; its card also appears in the chat. Ids or unique names are
+  accepted for rooms and agents.
+- `PermissionBridge`: Claude Code agents' permission prompts (section 8).
+- Tested end to end with a stand-in for Claude Code (`tests/support/fake_claude.cpp`) that plays
+  the Thunderhead and calls the real MCP server over HTTP. The MCP server was also checked with
+  Claude Code 2.1 itself (`claude mcp list`: connected).
 
 ## 6. Worker agents
 
@@ -273,8 +305,8 @@ still to be confirmed.
   - `git push`, `WebSearch` and (without allowed hosts) `WebFetch` are denied;
   - `--strict-mcp-config` and `--no-session-persistence`.
 
-  Print mode cannot ask, so anything else is refused; routing it to the Approvals panel comes with
-  the MCP server (M5). With subscription billing, `ANTHROPIC_API_KEY` is removed from the child's
+  Anything else goes to the app's MCP server (M5, section 8) through `--permission-prompt-tool`
+  and is decided by the `PermissionEnforcer`, asking you when needed. With subscription billing, `ANTHROPIC_API_KEY` is removed from the child's
   environment so the subscription is used. On Windows, an npm `.cmd` launcher is run through
   `cmd.exe` only if no argument contains a character `cmd.exe` would interpret.
 - `RuntimeManager`: one run per agent. It moves the board (in progress → done or blocked, back to
@@ -300,6 +332,12 @@ The `MessageBus` carries every `HallwayEvent`. Each event is:
 
 This is option **(b)**: teams talk directly, and the Thunderhead sees everything and can veto.
 
+**Implemented in M5** (`src/core/bus/MessageBus`): messages travel along open hallways only (a
+closed hallway blocks the route) and wait in the receiving room until an agent there starts its
+next task, whose prompt includes them. Each hop is animated. Messages to the Thunderhead's room
+wake it; messages between teams go into its digest, and it can veto one nobody has read yet. Agent
+moves are logged as transfers. v1 carries text; file transfers between projects come later.
+
 ### 7.2 Keeping the Thunderhead's view affordable
 
 Showing the Thunderhead every message would use up its budget. Instead:
@@ -311,15 +349,34 @@ Showing the Thunderhead every message would use up its budget. Instead:
 
 ## 8. The local MCP server
 
-The core embeds a small **MCP server over Streamable HTTP** (Qt `QHttpServer`), bound to
-`127.0.0.1` on a random port, protected by a bearer token generated at each launch. Claude Code
-processes connect to it through the generated `--mcp-config`. It serves:
+The core embeds a small **MCP server over Streamable HTTP** (`src/core/mcp`), bound to
+`127.0.0.1` on a random port. Claude Code processes connect to it through a generated
+`--mcp-config`. It serves:
 
 - the Thunderhead's management tools (5.2),
-- the hallway and task tools for CLI-based workers, and
-- the **approval tool** used as Claude Code's `--permission-prompt-tool`. Every Claude Code
-  action outside its allowed list arrives here, is checked by `PermissionEnforcer`, and is
-  allowed, denied, or sent to you.
+- the messaging tools for agents on Claude Code, and
+- the **approval tool** (`approve`) used as Claude Code's `--permission-prompt-tool`. Every
+  Claude Code action outside its allow rules arrives here, is turned into an action
+  (`PermissionBridge`) and checked by `PermissionEnforcer`, and is allowed, denied, or sent to
+  you. A shell command line with more than one command or any shell syntax (`;`, `&&`, `|`,
+  redirection, `$`, backticks, a leading variable assignment) always goes to you, and can never
+  be remembered as "always allow".
+
+Details:
+
+- A minimal HTTP/1.1 server on `QTcpServer` (`HttpServer`): keep-alive, Content-Length or chunked
+  bodies, size limits, loopback peers only, no dependency on `QtHttpServer`. JSON-RPC answers are
+  plain JSON (no server-to-client stream: `GET` gets 405).
+- **A token per client.** Each Claude Code process gets its own random 256-bit bearer token, which
+  says who it is (the Thunderhead, or one agent's run) and so which tools it sees. A token is
+  revoked when its process ends, cancelling any call still waiting.
+- `Host` must be `127.0.0.1:<port>` or `localhost:<port>`, and a browser `Origin` must match, so a
+  web page cannot reach the server through DNS rebinding.
+- Tool calls may take as long as they need: an approval waits for you (Claude Code processes run
+  with `MCP_TOOL_TIMEOUT` set to a day). A client that disconnects or sends
+  `notifications/cancelled` cancels its call, and with it the approval request.
+- `NO_PROXY` gets `127.0.0.1,localhost` for Claude Code processes, so a configured proxy never
+  carries the local traffic.
 
 The same server later becomes the external MCP endpoint (section 12), with real authentication
 and off by default.
@@ -334,7 +391,8 @@ and off by default.
 | **Network** | Model-API agents have no network tool in v1. CLI agents follow their CLI's settings plus the approval hook. |
 | **Real-world actions** | Spending money, `git push` or any remote write, sending messages/email, deleting outside a project, creating a team → `ApprovalQueue`. |
 | **Spending** | A daily limit per agent (local midnight to midnight; $0 by default, so any paid call asks first); a global pause button stops every agent. |
-| **Local server** | Bound to localhost, random port, token per launch. |
+| **Local server** | Bound to localhost, random port, a token per process (held in a private temporary file, deleted when the process ends), Host and Origin checked. |
+| **The Thunderhead** | Runs with no built-in file, command or web tools (`dontAsk`, only its management tools allowed); everything it changes goes through those tools and their checks. |
 | **Untrusted content** | Text from files, web pages, and other agents is treated as data. The charter tells the Thunderhead never to widen permissions because content asks it to; the enforcer blocks it either way. |
 
 **Implemented in M3** (`src/core/safety`, `spending`, `secrets`, `providers`):
@@ -372,8 +430,9 @@ Each project keeps `memory.md`, capped at a configurable size (default ~8 KB):
 ## Decisions & constraints
 ```
 
-It is updated when a task finishes (from the agent's summary) and condensed by the Thunderhead
-when it nears the cap. Full transcripts are **not** stored. The inspector keeps a capped
+It is updated when a task finishes (from the agent's summary: one line in "Done (recent)", oldest
+lines dropped if the file would pass the cap) and condensed by the Thunderhead, which is asked to
+when the file passes three quarters of the cap. Full transcripts are **not** stored. The inspector keeps a capped
 in-memory buffer per agent, with an optional rolling debug log you can turn on for
 troubleshooting.
 
@@ -382,13 +441,14 @@ troubleshooting.
 ```
 <app data>/                        (QStandardPaths::AppDataLocation)
 ├── providers.json                 provider list (no secrets; keys are in the OS store)
-├── workspaces/<name>/
-│   ├── workspace.json             rooms, hallways, agents, roles, layout
-│   ├── ledger.sqlite              spending ledger + capped event log
-│   └── projects/<project-id>/
-│       ├── memory.md
-│       └── board.json
-└── thunderhead/                   Thunderhead's working dir, charter, generated MCP config
+└── workspaces/<name>/
+    ├── workspace.json             rooms, hallways, agents, roles, layout
+    ├── ledger.sqlite              spending ledger + capped event log
+    ├── projects/<project-id>/
+    │   ├── memory.md
+    │   └── board.json
+    └── thunderhead/               the Thunderhead's working dir: session.json (its
+                                   conversation id), charter.md, chat.json (the chat panel)
 ```
 
 Project memory is kept in app data rather than inside the project folder, so a GitHub-repo
@@ -422,10 +482,11 @@ Details (implemented in M1, `src/core/persistence/WorkspaceStore`):
 | `ProjectBoardWidget` | dock | Kanban columns for the selected project; add, edit, move and assign tasks |
 | `AgentInspector` | dock | Name, state and detail, role, provider and model, room, tasks, permissions, skills, live output |
 | `DebugPanel` | dock (hidden; View → Debug) | Drives the world without AI: set states, move agents, send packets, append output, add agents, demo mode |
-| `ThunderheadChat` | dock | Chat with the Thunderhead, with inline approval cards (M5) |
+| `ThunderheadChat` | dock | Chat with the Thunderhead: your messages, its answers (Markdown), its tool calls and the events it was told about, with its approval requests as inline cards; Stop and New Conversation; Enter sends |
 | `ApprovalPanel` | dock | A card per pending request (Approve, Always Allow where possible, Deny) and recent decisions; the taskbar entry flashes on a new request |
 | `SpendingView` | dock | Total for a period, split by billing (API dollars, subscription and local usage), with tables per provider, project and agent |
 | `ProviderSettingsDialog` | dialog (Settings → Providers) | Add, edit and remove providers; save or remove API keys in the OS store |
+| Thunderhead Model | dialog (Settings → Thunderhead Model) | The Claude model the Thunderhead runs on (`opus` by default) |
 | Pause All Agents | toolbar action (Ctrl+Shift+P) | Denies every action until resumed; a red banner over the world and in the status bar |
 
 **Editing the world.** Right-click empty space to create a project room (it is connected to the
@@ -463,7 +524,7 @@ can move to its own thread later without API changes.
 
 - **Language/build:** C++20, CMake ≥ 3.28, presets for Windows (MSVC) and Linux (GCC/Clang).
 - **Qt 6.8 LTS (LGPL)**, the supported version; 6.4+ also builds (Ubuntu 24.04 packages). Modules:
-  Core, Gui, Widgets, Network, HttpServer, Sql, Test. Linked dynamically, which satisfies the LGPL
+  Core, Gui, Widgets, Network, Sql, Test. Linked dynamically, which satisfies the LGPL
   for an Apache-2.0 application. (If a later milestone needs a feature newer than 6.4, the
   minimum rises and this note changes.)
 - **QtKeychain** 0.15.0 (BSD-3): fetched with CMake `FetchContent`, pinned to its release commit, built static, not installed. Needs `libsecret` on Linux.
