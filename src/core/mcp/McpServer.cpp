@@ -451,11 +451,11 @@ bool McpServer::handleMessage(const McpClient& client, const QJsonObject& messag
 }
 
 void McpServer::completeSlot(
-    const std::shared_ptr<Batch>& batch, qsizetype slot, const QJsonObject& reply)
+    const std::shared_ptr<Batch>& batch, qsizetype slot, const QJsonObject& answer)
 {
     if (slot < 0 || slot >= batch->replies.size() || batch->filled.at(slot))
         return;
-    batch->replies[slot] = reply;
+    batch->replies[slot] = answer;
     batch->filled[slot] = true;
     respondIfComplete(batch);
 }

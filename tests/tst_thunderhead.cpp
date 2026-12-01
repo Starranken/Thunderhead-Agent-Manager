@@ -231,7 +231,9 @@ private slots:
         chat->send();
         QPushButton* approve = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
-            (approve = chat->findChild<QPushButton*>(QStringLiteral("approvals.approve"))), 10000);
+            (approve = chat->findChild<QPushButton*>(QStringLiteral("approvals.approve")))
+                != nullptr,
+            10000);
         QCOMPARE(w.approvalQueue()->pendingCount(), 1);
         QTRY_VERIFY(approve->isVisible() || !chat->isVisible());
         approve->click();

@@ -128,7 +128,7 @@ private:
     bool handleMessage(const McpClient& client, const QJsonObject& message,
         const std::shared_ptr<Batch>& batch, qsizetype slot);
     void completeSlot(
-        const std::shared_ptr<Batch>& batch, qsizetype slot, const QJsonObject& reply);
+        const std::shared_ptr<Batch>& batch, qsizetype slot, const QJsonObject& answer);
     void respondIfComplete(const std::shared_ptr<Batch>& batch);
     bool hostAllowed(const HttpRequest& request) const;
 
