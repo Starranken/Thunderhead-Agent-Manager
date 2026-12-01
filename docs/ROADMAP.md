@@ -106,9 +106,17 @@ The Thunderhead orchestrates; the work goes to the smallest model that can do it
 - The Thunderhead can define roles and custom agents (its own prompts and tool sets).
 - Charter: smallest capable model first; move up to a stronger one only when a task comes back
   blocked or failed.
+- Local models checked before use: before the Thunderhead's first turn in a session, and before
+  any task starts on an agent whose provider is local (Ollama, PolyStrata), the app checks that
+  the server answers and that the agent's model is installed. Results are cached briefly and
+  shown in `list_workspace`, with a `check_providers` tool to recheck. An unreachable server
+  stops the task from starting (no failed agent run), and the Thunderhead is told why so it can
+  pick another agent or ask you to start the server. A server still loading a model (PolyStrata
+  takes minutes) is reported as loading, not down.
 
 **Done when:** the Thunderhead picks models from the catalog and their track record, most tasks
-run on small or cheap models, and paid usage stays within the budgets you set.
+run on small or cheap models, paid usage stays within the budgets you set, and no task starts on
+a local model that cannot be reached.
 
 ### M6 — Example project and polish
 - Built-in example: "write and test a small Python script in a local folder".
