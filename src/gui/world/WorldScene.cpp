@@ -7,6 +7,7 @@
 #include "gui/world/RoomItem.h"
 #include "gui/world/ThunderheadSprite.h"
 
+#include <QFileDialog>
 #include <QGraphicsSceneContextMenuEvent>
 #include <QGraphicsSceneMouseEvent>
 #include <QGraphicsSimpleTextItem>
@@ -581,8 +582,24 @@ void WorldScene::showRoomMenu(RoomItem* item, QGraphicsSceneContextMenuEvent* ev
             if (!m_workspace->updateRoom(edited, &error))
                 reportError(parent, error);
         });
+        menu.addAction(tr("Set Project Folder..."), [this, parent, roomId] {
+            const core::Room* room = m_workspace->room(roomId);
+            if (!room)
+                return;
+            const QString dir = QFileDialog::getExistingDirectory(
+                parent, tr("Project Folder for %1").arg(room->name), room->location.path);
+            if (dir.isEmpty())
+                return;
+            core::Room changed = *m_workspace->room(roomId);
+            changed.location = { core::LocationKind::Local, dir };
+            QString error;
+            if (!m_workspace->updateRoom(changed, &error))
+                reportError(parent, error);
+        });
         menu.addAction(tr("Open Board"), [this, roomId] { emit boardRequested(roomId); });
     }
+
+    menu.addAction(tr("New Agent Here..."), [this, roomId] { emit newAgentRequested(roomId); });
 
     // Connect to any room not already connected.
     QMenu* connectMenu = menu.addMenu(tr("Connect To"));
@@ -650,6 +667,14 @@ void WorldScene::showAgentMenu(AgentSprite* sprite, QGraphicsSceneContextMenuEve
     QWidget* parent = event->widget();
     const QString agentId = sprite->agentId();
     QMenu menu(parent);
+    if (m_runtime && m_runtime->isRunning(agentId)) {
+        menu.addAction(tr("Stop Working"), [this, agentId] {
+            if (m_runtime)
+                m_runtime->stopAgent(agentId);
+        });
+        menu.addSeparator();
+    }
+    menu.addAction(tr("Edit Agent..."), [this, agentId] { emit editAgentRequested(agentId); });
     menu.addAction(tr("Inspect"), [this, agentId] {
         selectAgent(agentId);
         emit inspectRequested(agentId);

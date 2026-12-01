@@ -2,6 +2,7 @@
 
 #include "core/providers/ProviderRegistry.h"
 #include "core/runtime/ActivityMonitor.h"
+#include "core/runtime/RuntimeManager.h"
 #include "core/safety/ApprovalQueue.h"
 #include "core/safety/PermissionEnforcer.h"
 #include "core/secrets/SecretStore.h"
@@ -57,6 +58,7 @@ public:
     core::SpendLedger* spendLedger() { return &m_ledger; }
     core::ProviderRegistry* providerRegistry() { return &m_providers; }
     core::SecretStore* secretStore() const { return m_secrets.get(); }
+    core::RuntimeManager* runtimeManager() const { return m_runtime.get(); }
     void setSecretStore(std::unique_ptr<core::SecretStore> store); // tests use a memory store
     // A permission enforcer for the open workspace (null without one).
     std::unique_ptr<core::PermissionEnforcer> makeEnforcer() const
@@ -95,6 +97,8 @@ private:
     void createMenus();
     void createSafetyToolbar();
     void showProviderSettings();
+    void editAgentInteractive(const QString& agentId);
+    void newAgentInteractive(const QString& roomId);
     void showAbout();
 
     // File menu actions (interactive).
@@ -134,6 +138,8 @@ private:
     QAction* m_saveAction = nullptr;
 
     std::unique_ptr<core::Workspace> m_workspace;
+    // Runs agents on the open workspace's tasks; replaced with the workspace.
+    std::unique_ptr<core::RuntimeManager> m_runtime;
     QString m_workspaceDir;
     bool m_modified = false;
 };

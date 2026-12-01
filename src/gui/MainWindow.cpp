@@ -5,6 +5,7 @@
 #include "core/model/Workspace.h"
 #include "core/persistence/WorkspaceStore.h"
 #include "core/safety/PermissionEnforcer.h"
+#include "gui/dialogs/AgentDialog.h"
 #include "gui/dialogs/ProviderSettingsDialog.h"
 #include "gui/panels/AgentInspector.h"
 #include "gui/panels/ApprovalPanel.h"
@@ -113,6 +114,8 @@ MainWindow::MainWindow(QWidget* parent)
         dock->raise();
     });
     connect(scene, &WorldScene::roomSelected, m_board, &ProjectBoardWidget::showRoom);
+    connect(scene, &WorldScene::editAgentRequested, this, &MainWindow::editAgentInteractive);
+    connect(scene, &WorldScene::newAgentRequested, this, &MainWindow::newAgentInteractive);
     connect(scene, &WorldScene::boardRequested, this, [this](const QString& roomId) {
         m_board->showRoom(roomId);
         QDockWidget* dock = findChild<QDockWidget*>(kBoardDock);
@@ -225,6 +228,39 @@ void MainWindow::showProviderSettings()
     dialog.exec();
 }
 
+void MainWindow::editAgentInteractive(const QString& agentId)
+{
+    const core::Agent* agent = m_workspace ? m_workspace->agent(agentId) : nullptr;
+    if (!agent)
+        return;
+    AgentDialog dialog(*m_workspace, m_providers, *agent, false, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QString error;
+    if (!m_workspace->updateAgent(dialog.agent(), &error))
+        QMessageBox::warning(this, tr("Edit Agent"), error);
+}
+
+void MainWindow::newAgentInteractive(const QString& roomId)
+{
+    if (!m_workspace)
+        return;
+    core::Agent agent;
+    agent.name = tr("Agent %1").arg(m_workspace->agents().size() + 1);
+    agent.roleId = QStringLiteral("coder");
+    agent.roomId = roomId;
+    agent.provider = { QStringLiteral("ollama"), QString() };
+    agent.permissions.gitActions
+        = { QStringLiteral("status"), QStringLiteral("diff"), QStringLiteral("log") };
+    AgentDialog dialog(*m_workspace, m_providers, agent, true, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    core::Agent created = dialog.agent();
+    QString error;
+    if (!m_workspace->addAgent(created, &error))
+        QMessageBox::warning(this, tr("New Agent"), error);
+}
+
 void MainWindow::setSecretStore(std::unique_ptr<core::SecretStore> store)
 {
     m_secrets = std::move(store);
@@ -304,6 +340,10 @@ void MainWindow::openStartupWorkspace()
 
 void MainWindow::detachPanels()
 {
+    // Runs go first: they hold on to the workspace.
+    m_board->setRuntime(nullptr);
+    m_worldView->worldScene()->setRuntime(nullptr);
+    m_runtime.reset();
     m_debugPanel->setDemoRunning(false);
     m_worldView->worldScene()->setWorkspace(nullptr, nullptr);
     m_inspector->setSources(nullptr, nullptr);
@@ -324,6 +364,23 @@ void MainWindow::attachPanels()
     m_debugPanel->setSafetySources(&m_approvals, &m_ledger, &m_providers);
     m_approvalPanel->setSources(&m_approvals, ws);
     m_spendingView->setSources(&m_ledger, ws, &m_providers);
+    if (ws) {
+        m_runtime = std::make_unique<core::RuntimeManager>(
+            *ws, m_workspaceDir, &m_activity, &m_approvals, &m_safety, &m_ledger, &m_providers);
+        connect(m_runtime.get(), &core::RuntimeManager::runEnded, this,
+            [this](const QString& agentId, const QString&, core::RunOutcome outcome,
+                const QString& summary) {
+                const core::Agent* agent = m_workspace ? m_workspace->agent(agentId) : nullptr;
+                statusBar()->showMessage(
+                    tr("%1 %2 a task%3")
+                        .arg(agent ? agent->name : agentId, core::displayName(outcome),
+                            summary.isEmpty() ? QString()
+                                              : QStringLiteral(": ") + summary.left(120)),
+                    10000);
+            });
+        m_board->setRuntime(m_runtime.get());
+        m_worldView->worldScene()->setRuntime(m_runtime.get());
+    }
 }
 
 void MainWindow::setWorkspace(std::unique_ptr<Workspace> workspace, const QString& dir)

@@ -66,6 +66,11 @@ fake approval requests and model calls.
 **Done when:** a single agent in a room can complete a hand-written task with either provider,
 and the inspector shows it working.
 
+Status: built and tested against a scripted fake server and a fake Claude Code CLI on Windows and
+Linux. Still to do: run against real Ollama, PolyStrata and Claude Code on the target machine.
+Claude Code permission requests are refused in print mode until the M5 MCP server routes them to
+the Approvals panel.
+
 ### M5 — The Thunderhead
 - Local MCP server (localhost, token) with the management tools and the approval hook.
 - Thunderhead process (Claude Code + charter + MCP config + resume).

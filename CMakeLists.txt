@@ -17,7 +17,7 @@ option(THUNDERHEAD_USE_QTKEYCHAIN "Store API keys in the OS credential store (Qt
 
 # Qt 6.8 LTS is the supported version. 6.4 is the oldest that builds
 # (it is what Ubuntu 24.04 ships), so Linux contributors can use distro packages.
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Sql)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Sql Network)
 qt_standard_project_setup()
 
 # QtKeychain: Windows Credential Manager, the Secret Service on Linux (via

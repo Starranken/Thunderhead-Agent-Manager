@@ -241,9 +241,51 @@ default). Agents bound to a busy provider wait in that provider's queue, and the
 `queued`. That lets the Thunderhead give hard tasks to a PolyStrata-backed agent and parallel,
 lighter work to Ollama-backed agents.
 
-**To verify in M4** (not confirmed from PolyStrata's documentation): tool/function-calling
-support and format, and streaming (SSE). If PolyStrata cannot call tools, its agents can still do
-reasoning-only work (planning, review, writing), with the app applying their output.
+**From PolyStrata's documentation:** its `/v1/chat/completions` endpoint supports tool calling and
+streaming (SSE), and `"parallel"` defaults to 1. For Qwen3.8-Flash-Next with 32 GB of RAM, only the
+"Coder" size fits (about 23 GB of experts in RAM). Running PolyStrata and a large Ollama model at
+the same time will not fit on the target machine. Behaviour against a real PolyStrata server is
+still to be confirmed.
+
+### 6.5 Implementation (M4)
+
+- `ChatProvider` / `ChatCall` (`src/core/providers`): a provider-neutral chat interface with a
+  per-provider concurrency limit. Calls beyond the limit wait in a queue (the agent shows
+  `queued`).
+- `OpenAICompatibleProvider`: streams `/v1/chat/completions`, assembles tool calls from their
+  fragments, reads `usage` when the server reports it, lists `/v1/models`, and allows 5 minutes of
+  silence (local models load slowly).
+- `ToolRuntime` (`src/core/tools`): `read_file`, `list_dir`, `write_file`, `run_command`, `git`,
+  `complete_task`, `block_task`. Every call is checked by the `PermissionEnforcer`; calls that need
+  approval wait in the `ApprovalQueue`. Further hardening:
+  - writes into `.git` are refused;
+  - git runs with hooks disabled, no pager, no editor and no terminal prompts;
+  - git options that change the repository or config, write files elsewhere, or run external
+    programs are refused;
+  - commands run without a shell, with a 120 s timeout and a 64 KB output cap.
+- `AgentRun`: the tool loop for Ollama, PolyStrata and other OpenAI-compatible servers, capped at 40
+  turns and 2 reminders when the model only talks.
+- `ClaudeCodeRun`: one `claude -p --output-format stream-json` process per task, with the task on
+  stdin and the system prompt in a temporary file. The agent's profile becomes Claude Code's own
+  permission flags:
+  - `--permission-mode acceptEdits` in the project folder, plus `--add-dir` for allowed paths;
+  - Bash allow rules for allowed commands and local git actions;
+  - `git push`, `WebSearch` and (without allowed hosts) `WebFetch` are denied;
+  - `--strict-mcp-config` and `--no-session-persistence`.
+
+  Print mode cannot ask, so anything else is refused; routing it to the Approvals panel comes with
+  the MCP server (M5). With subscription billing, `ANTHROPIC_API_KEY` is removed from the child's
+  environment so the subscription is used. On Windows, an npm `.cmd` launcher is run through
+  `cmd.exe` only if no argument contains a character `cmd.exe` would interpret.
+- `RuntimeManager`: one run per agent. It moves the board (in progress → done or blocked, back to
+  to-do when stopped), records usage in the ledger, stops every run on pause, and refuses to
+  start without a project folder, with a disabled or unknown provider, or with pay-per-use API
+  keys (after v1).
+- GUI:
+  - board cards: Run with / Stop;
+  - rooms: Set Project Folder;
+  - agents: Stop Working;
+  - Settings → Providers: Test Connection.
 
 ## 7. Hallways and the message bus
 

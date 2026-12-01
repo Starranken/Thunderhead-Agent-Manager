@@ -14,8 +14,9 @@ class QListWidgetItem;
 class QPushButton;
 
 namespace thunderhead::core {
+class RuntimeManager;
 class Workspace;
-}
+} // namespace thunderhead::core
 
 namespace thunderhead::gui {
 
@@ -28,6 +29,8 @@ public:
     explicit ProjectBoardWidget(QWidget* parent = nullptr);
 
     void setWorkspace(core::Workspace* workspace);
+    // Enables Run / Stop on cards. May be null.
+    void setRuntime(core::RuntimeManager* runtime);
     void showRoom(const QString& roomId); // ignored unless it is a project room
     QString roomId() const { return m_roomId; }
 
@@ -44,6 +47,7 @@ private:
     void setAssignee(const QString& taskId, const QString& agentId);
 
     QPointer<core::Workspace> m_workspace;
+    QPointer<core::RuntimeManager> m_runtime;
     QList<QMetaObject::Connection> m_connections;
     QString m_roomId;
 

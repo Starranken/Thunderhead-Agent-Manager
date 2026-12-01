@@ -1,5 +1,7 @@
 #include "gui/dialogs/ProviderSettingsDialog.h"
 
+#include "core/providers/OpenAICompatibleProvider.h"
+#include "core/runtime/ClaudeCodeRun.h"
 #include "core/secrets/SecretStore.h"
 
 #include <QCheckBox>
@@ -13,9 +15,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace thunderhead::gui {
@@ -82,13 +86,24 @@ ProviderSettingsDialog::ProviderSettingsDialog(core::ProviderRegistry* registry,
     m_removeButton = new QPushButton(tr("Remove"), this);
     m_keyButton = new QPushButton(tr("Set API Key..."), this);
     m_removeKeyButton = new QPushButton(tr("Remove API Key"), this);
+    m_testButton = new QPushButton(tr("Test Connection"), this);
+    m_testButton->setObjectName(QStringLiteral("providers.test"));
+    connect(m_testButton, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const QString message = testConnection(selectedId(), &ok);
+        if (ok)
+            QMessageBox::information(this, tr("Test Connection"), message);
+        else
+            QMessageBox::warning(this, tr("Test Connection"), message);
+    });
     connect(add, &QPushButton::clicked, this, &ProviderSettingsDialog::addProvider);
     connect(m_editButton, &QPushButton::clicked, this, &ProviderSettingsDialog::editProvider);
     connect(m_removeButton, &QPushButton::clicked, this, &ProviderSettingsDialog::removeProvider);
     connect(m_keyButton, &QPushButton::clicked, this, &ProviderSettingsDialog::setKeyInteractive);
     connect(m_removeKeyButton, &QPushButton::clicked, this,
         &ProviderSettingsDialog::removeKeyInteractive);
-    for (QPushButton* b : { add, m_editButton, m_removeButton, m_keyButton, m_removeKeyButton })
+    for (QPushButton* b :
+        { add, m_editButton, m_removeButton, m_keyButton, m_removeKeyButton, m_testButton })
         buttons->addWidget(b);
     buttons->addStretch(1);
     layout->addLayout(buttons);
@@ -139,6 +154,7 @@ void ProviderSettingsDialog::refresh()
     const ProviderConfig* selected = m_registry->provider(selectedId());
     m_editButton->setEnabled(selected);
     m_removeButton->setEnabled(selected);
+    m_testButton->setEnabled(selected);
     const bool keyed = selected && selected->needsApiKey() && m_secrets && m_secrets->isAvailable();
     m_keyButton->setEnabled(keyed);
     m_removeKeyButton->setEnabled(keyed && selected->hasStoredKey);
@@ -185,6 +201,72 @@ bool ProviderSettingsDialog::saveApiKey(const QString& providerId, const QString
     else if (isVisible())
         QMessageBox::warning(this, tr("API Key"), tr("The key could not be saved: %1").arg(error));
     return ok;
+}
+
+QString ProviderSettingsDialog::testConnection(const QString& providerId, bool* ok)
+{
+    *ok = false;
+    const ProviderConfig* p = m_registry->provider(providerId);
+    if (!p)
+        return tr("Choose a provider first.");
+
+    if (p->kind == ProviderKind::ClaudeCode) {
+        QString program, error;
+        QStringList args;
+        if (!core::ClaudeCodeRun::resolveCommand(
+                p->baseUrl, { QStringLiteral("--version") }, &program, &args, &error))
+            return error;
+        QProcess process;
+        process.start(program, args);
+        process.closeWriteChannel(); // nothing to read: never wait for input
+        if (!process.waitForFinished(20000)) {
+            process.kill();
+            return tr("Claude Code did not answer within 20 seconds.");
+        }
+        const QString out = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        if (process.exitCode() != 0)
+            return tr("Claude Code failed: %1")
+                .arg(QString::fromUtf8(process.readAllStandardError()).trimmed());
+        *ok = true;
+        return tr("Found Claude Code %1.\nAgents use your signed-in account (run \"claude\" once "
+                  "in a terminal "
+                  "to sign in if you have not).")
+            .arg(out);
+    }
+
+    if (p->kind != ProviderKind::OpenAICompatible)
+        return tr("Testing %1 providers arrives with their support after v1.")
+            .arg(core::displayName(p->kind));
+
+    core::OpenAICompatibleProvider probe(*p);
+    QEventLoop loop;
+    QStringList models;
+    QString error;
+    bool answered = false;
+    probe.listModels([&](const QStringList& m, const QString& e) {
+        models = m;
+        error = e;
+        answered = true;
+        loop.quit();
+    });
+    QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+    if (!answered)
+        loop.exec();
+    if (!answered)
+        return tr("%1 did not answer within 15 seconds. Is it running?").arg(p->displayName);
+    if (!error.isEmpty())
+        return tr("%1\n\nIs the server running at %2?").arg(error, p->baseUrl);
+    *ok = true;
+    QString message
+        = tr("%1 is running and offers %n model(s):", nullptr, static_cast<int>(models.size()))
+              .arg(p->displayName);
+    message += QLatin1Char('\n') + models.mid(0, 15).join(QLatin1Char('\n'));
+    if (!p->defaultModel.isEmpty() && !models.contains(p->defaultModel)
+        && p->id != QLatin1String("polystrata"))
+        message
+            += tr("\n\nThe default model \"%1\" is not among them; pull it, or pick one of these.")
+                   .arg(p->defaultModel);
+    return message;
 }
 
 bool ProviderSettingsDialog::removeApiKey(const QString& providerId)
@@ -248,6 +330,9 @@ bool ProviderSettingsDialog::editForm(ProviderConfig& config, bool isNew)
     billing->setCurrentIndex(billing->findData(static_cast<int>(config.billing)));
     auto* url = new QLineEdit(config.baseUrl, &form);
     url->setPlaceholderText(QStringLiteral("http://127.0.0.1:11434/v1"));
+    url->setToolTip(
+        tr("For servers: the API address, ending in /v1.\nFor Claude Code: the path to the claude "
+           "program, or empty to find it on PATH."));
     auto* model = new QLineEdit(config.defaultModel, &form);
     auto* concurrent = new QSpinBox(&form);
     concurrent->setRange(1, 64);
