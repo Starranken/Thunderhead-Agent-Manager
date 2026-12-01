@@ -88,6 +88,28 @@ permission prompts routed to the Approvals panel. Tested end to end with a stand
 Code that calls the real MCP server. To check on the target machine: the Thunderhead on your
 subscription, and a Claude Code agent's permission prompt.
 
+### M5.5 — Model routing (next)
+The Thunderhead orchestrates; the work goes to the smallest model that can do it.
+
+- Agents on API keys: keys loaded from the OS store into their providers, a daily budget per
+  provider and per agent set by you (spending within it needs no approval; beyond it asks), and
+  cost recorded per call from a price table.
+- Providers for the user's keys: Gemini, AIML API, Hyperbolic, NVIDIA NIM, Z.ai and Mistral
+  (most offer OpenAI-compatible endpoints; check each one's tool calling and streaming), and
+  Puter (to investigate: it is mainly a browser SDK).
+- `list_models` for the Thunderhead, and a model catalog: local or paid, price, context size,
+  tool calling, speed. Filled in automatically where providers report it, editable by you.
+- Results per model and agent (completed, blocked, failed, turns, cost), shown to the
+  Thunderhead so it learns which models suit which tasks.
+- Task dependencies, so the app starts the next task in a chain itself and wakes the Thunderhead
+  only when a step fails or the chain is done.
+- The Thunderhead can define roles and custom agents (its own prompts and tool sets).
+- Charter: smallest capable model first; move up to a stronger one only when a task comes back
+  blocked or failed.
+
+**Done when:** the Thunderhead picks models from the catalog and their track record, most tasks
+run on small or cheap models, and paid usage stays within the budgets you set.
+
 ### M6 — Example project and polish
 - Built-in example: "write and test a small Python script in a local folder".
 - End-to-end run: chat request → Thunderhead plan → asks approval to create the team → agents
