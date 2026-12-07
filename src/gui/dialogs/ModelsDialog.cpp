@@ -200,8 +200,8 @@ void ModelsDialog::rebuild()
         const core::RunStats s = stats.value(m.providerId + QLatin1Char('\n') + m.model);
         QString record;
         if (s.runs > 0) {
-            record = tr("%1 runs: %2 done, %3 blocked, %4 failed")
-                         .arg(s.runs)
+            record = (s.runs == 1 ? tr("1 run: %2 done, %3 blocked, %4 failed")
+                                  : tr("%1 runs: %2 done, %3 blocked, %4 failed").arg(s.runs))
                          .arg(s.completed)
                          .arg(s.blocked)
                          .arg(s.failed);
