@@ -7,6 +7,7 @@
 #include "core/safety/PermissionEnforcer.h"
 #include "core/secrets/SecretStore.h"
 #include "core/spending/SpendLedger.h"
+#include "core/thunderhead/Thunderhead.h"
 
 #include <QMainWindow>
 
@@ -26,6 +27,7 @@ class ApprovalPanel;
 class SpendingView;
 class DebugPanel;
 class ProjectBoardWidget;
+class ThunderheadChat;
 class WorldView;
 
 // Top-level window: the world view in the centre, tool panels as docks around
@@ -52,6 +54,7 @@ public:
     DebugPanel* debugPanel() const { return m_debugPanel; }
     ApprovalPanel* approvalPanel() const { return m_approvalPanel; }
     SpendingView* spendingView() const { return m_spendingView; }
+    ThunderheadChat* chatPanel() const { return m_chatPanel; }
 
     core::SafetySwitch* safetySwitch() { return &m_safety; }
     core::ApprovalQueue* approvalQueue() { return &m_approvals; }
@@ -59,6 +62,10 @@ public:
     core::ProviderRegistry* providerRegistry() { return &m_providers; }
     core::SecretStore* secretStore() const { return m_secrets.get(); }
     core::RuntimeManager* runtimeManager() const { return m_runtime.get(); }
+    // The open workspace's Thunderhead (null without a workspace).
+    core::Thunderhead* thunderhead() const { return m_thunderhead.get(); }
+    // The model the Thunderhead runs on (Settings → Thunderhead Model).
+    static QString thunderheadModel();
     void setSecretStore(std::unique_ptr<core::SecretStore> store); // tests use a memory store
     // A permission enforcer for the open workspace (null without one).
     std::unique_ptr<core::PermissionEnforcer> makeEnforcer() const
@@ -97,6 +104,7 @@ private:
     void createMenus();
     void createSafetyToolbar();
     void showProviderSettings();
+    void chooseThunderheadModel();
     void editAgentInteractive(const QString& agentId);
     void newAgentInteractive(const QString& roomId);
     void showAbout();
@@ -131,6 +139,7 @@ private:
     DebugPanel* m_debugPanel = nullptr;
     ApprovalPanel* m_approvalPanel = nullptr;
     SpendingView* m_spendingView = nullptr;
+    ThunderheadChat* m_chatPanel = nullptr;
     QAction* m_pauseAction = nullptr;
     QLabel* m_pausedLabel = nullptr;
     QList<QDockWidget*> m_docks;
@@ -140,6 +149,9 @@ private:
     std::unique_ptr<core::Workspace> m_workspace;
     // Runs agents on the open workspace's tasks; replaced with the workspace.
     std::unique_ptr<core::RuntimeManager> m_runtime;
+    // The Thunderhead and its MCP server; replaced with the workspace, and
+    // destroyed before the runtime manager.
+    std::unique_ptr<core::Thunderhead> m_thunderhead;
     QString m_workspaceDir;
     bool m_modified = false;
 };

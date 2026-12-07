@@ -11,6 +11,7 @@
 
 namespace thunderhead::core {
 
+class McpServer;
 struct Agent;
 
 // A task run on the Claude Code CLI, signed in with the user's own account
@@ -21,12 +22,14 @@ struct Agent;
 //    allowed path; --permission-mode acceptEdits accepts edits there only;
 //  - allowed commands and local git actions become Bash allow rules;
 //  - git push, and web access unless hosts are allowed, are denied outright;
-//  - no MCP servers are loaded (--strict-mcp-config), and nothing is saved
-//    to the user's Claude Code session list (--no-session-persistence).
+//  - only the app's MCP server is loaded (--strict-mcp-config), with a token
+//    of the run's own, and nothing is saved to the user's Claude Code
+//    session list (--no-session-persistence).
 //
-// In print mode Claude Code cannot ask, so anything outside those rules is
-// refused. Routing such requests to the Approvals panel arrives with the
-// local MCP server (M5).
+// Anything outside those rules goes to the app through the MCP server's
+// "approve" tool (--permission-prompt-tool): the PermissionEnforcer decides,
+// and asks you in the Approvals panel when needed. Without the server (it
+// failed to start) such requests are refused.
 //
 // The run ends when Claude Code finishes; the agent is told to end with a
 // "TASK COMPLETE:" or "TASK BLOCKED:" line, which decides the outcome.
@@ -39,12 +42,17 @@ public:
     void start() override;
 
     // Exposed for tests.
+    // `mcpConfigFile` empty: no MCP server, so nothing can be asked.
     static QStringList buildArguments(const Agent& agent, const QString& projectDir,
-        const QString& model, const QString& promptFile);
+        const QString& model, const QString& promptFile, const QString& mcpConfigFile = {});
     // Finds the CLI. On Windows a .cmd/.bat launcher is run through cmd.exe;
     // `wrapped` receives the program and arguments to actually start.
     static bool resolveCommand(const QString& command, const QStringList& args, QString* program,
         QStringList* wrapped, QString* error);
+    // The environment for a Claude Code process: on a subscription without
+    // API keys (they would be billed instead); long MCP tool calls allowed
+    // (approvals wait for you); and never through a proxy to the local server.
+    static QProcessEnvironment processEnvironment(BillingKind billing);
     // Reads the outcome from Claude Code's final message.
     static RunOutcome outcomeFrom(const QString& finalText, bool isError, QString* summary);
 
@@ -59,6 +67,9 @@ private:
     ProviderConfig m_provider;
     QPointer<QProcess> m_process;
     std::unique_ptr<QTemporaryFile> m_promptFile;
+    std::unique_ptr<QTemporaryFile> m_mcpFile; // holds the run's token
+    QPointer<McpServer> m_mcp;
+    QString m_token;
     QByteArray m_buffer;
     QByteArray m_stderr;
     QString m_roomId;

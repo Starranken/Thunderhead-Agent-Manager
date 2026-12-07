@@ -2,13 +2,11 @@
 
 #include "core/model/Workspace.h"
 #include "core/safety/ApprovalQueue.h"
-#include "core/safety/PermissionEnforcer.h"
+#include "gui/panels/ApprovalCard.h"
 
 #include <QFrame>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
-#include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -133,60 +131,8 @@ void ApprovalPanel::rebuild()
 
 QWidget* ApprovalPanel::makeCard(const QString& requestId)
 {
-    const ApprovalRequest* request = m_queue->request(requestId);
-    auto* card = new QFrame(m_cards);
-    card->setObjectName(QStringLiteral("approvals.card"));
-    card->setFrameShape(QFrame::StyledPanel);
-    auto* layout = new QVBoxLayout(card);
-
-    auto* title = new QLabel(QStringLiteral("<b>%1</b> · %2")
-                                 .arg(agentName(request->action.agentId).toHtmlEscaped(),
-                                     core::displayName(request->action.kind).toHtmlEscaped()),
-        card);
-    title->setWordWrap(true);
-    auto* what = new QLabel(request->action.describe(), card);
-    what->setWordWrap(true);
-    what->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto* why = new QLabel(request->reason, card);
-    why->setWordWrap(true);
-    why->setEnabled(false);
-    layout->addWidget(title);
-    layout->addWidget(what);
-    layout->addWidget(why);
-
-    auto* buttons = new QHBoxLayout;
-    auto* approve = new QPushButton(tr("Approve"), card);
-    approve->setObjectName(QStringLiteral("approvals.approve"));
-    auto* deny = new QPushButton(tr("Deny"), card);
-    deny->setObjectName(QStringLiteral("approvals.deny"));
-    buttons->addWidget(approve);
-
-    // "Always allow" only where the permission can be added to the profile.
-    core::PermissionProfile probe;
-    if (core::PermissionEnforcer::grant(probe, request->action)) {
-        auto* always = new QPushButton(tr("Always Allow"), card);
-        always->setObjectName(QStringLiteral("approvals.always"));
-        always->setToolTip(tr("Approve, and add this to %1's permissions so it is not asked again.")
-                               .arg(agentName(request->action.agentId)));
-        buttons->addWidget(always);
-        connect(always, &QPushButton::clicked, this, [this, requestId] {
-            if (m_queue)
-                m_queue->approve(requestId, true);
-        });
-    }
-    buttons->addStretch(1);
-    buttons->addWidget(deny);
-    layout->addLayout(buttons);
-
-    connect(approve, &QPushButton::clicked, this, [this, requestId] {
-        if (m_queue)
-            m_queue->approve(requestId);
-    });
-    connect(deny, &QPushButton::clicked, this, [this, requestId] {
-        if (m_queue)
-            m_queue->deny(requestId);
-    });
-    return card;
+    return new ApprovalCard(
+        m_queue, requestId, [this](const QString& agentId) { return agentName(agentId); }, m_cards);
 }
 
 } // namespace thunderhead::gui

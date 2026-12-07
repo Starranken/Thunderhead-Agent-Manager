@@ -40,11 +40,12 @@ void AgentRun::start()
     m_workingDir = room->location.path;
     m_model = agent->provider.model;
     const Role* role = ws.role(agent->roleId);
-    m_specs = ToolRuntime::specsFor(role ? role->defaultTools : QStringList());
+    m_specs = ToolRuntime::specsFor(
+        role ? role->defaultTools : QStringList(), m_tools && m_tools->hasMessaging());
 
-    m_messages << ChatMessage::system(
-        TaskPrompt::system(ws, setup().workspaceDir, *agent, *room, false));
-    m_messages << ChatMessage::user(TaskPrompt::task(*task));
+    m_messages << ChatMessage::system(TaskPrompt::system(
+        ws, setup().workspaceDir, *agent, *room, false, m_tools && m_tools->hasMessaging()));
+    m_messages << ChatMessage::user(TaskPrompt::task(*task, setup().inbox));
     output(tr("— Starting \"%1\" with %2").arg(task->title, m_provider->config().displayName));
     nextTurn();
 }

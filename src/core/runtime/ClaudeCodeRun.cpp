@@ -1,8 +1,10 @@
 #include "core/runtime/ClaudeCodeRun.h"
 
+#include "core/mcp/McpServer.h"
 #include "core/model/Workspace.h"
 #include "core/runtime/ActivityMonitor.h"
 #include "core/spending/SpendLedger.h"
+#include "core/thunderhead/ManagementTools.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -38,6 +40,8 @@ ClaudeCodeRun::ClaudeCodeRun(const RunSetup& setup, const ProviderConfig& provid
 
 ClaudeCodeRun::~ClaudeCodeRun()
 {
+    if (m_mcp && !m_token.isEmpty())
+        m_mcp->revokeToken(m_token);
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
@@ -45,8 +49,8 @@ ClaudeCodeRun::~ClaudeCodeRun()
     }
 }
 
-QStringList ClaudeCodeRun::buildArguments(
-    const Agent& agent, const QString& projectDir, const QString& model, const QString& promptFile)
+QStringList ClaudeCodeRun::buildArguments(const Agent& agent, const QString& projectDir,
+    const QString& model, const QString& promptFile, const QString& mcpConfigFile)
 {
     const PermissionProfile& p = agent.permissions;
     QStringList allowed;
@@ -62,6 +66,10 @@ QStringList ClaudeCodeRun::buildArguments(
     }
     for (const QString& host : p.allowedHosts)
         allowed << QStringLiteral("WebFetch(domain:%1)").arg(host);
+    if (!mcpConfigFile.isEmpty()) {
+        allowed << McpServer::qualifiedName(QString::fromLatin1(ManagementTools::kSendMessageTool))
+                << McpServer::qualifiedName(QString::fromLatin1(ManagementTools::kAskTool));
+    }
 
     // Deny rules win over allow rules in Claude Code.
     QStringList denied = { QStringLiteral("Bash(git push)"), QStringLiteral("Bash(git push *)"),
@@ -69,13 +77,20 @@ QStringList ClaudeCodeRun::buildArguments(
     if (p.allowedHosts.isEmpty())
         denied << QStringLiteral("WebFetch");
 
-    QStringList args = {
+    QStringList args {
         QStringLiteral("-p"),
         QStringLiteral("--output-format"),
         QStringLiteral("stream-json"),
         QStringLiteral("--verbose"),
         QStringLiteral("--no-session-persistence"),
         QStringLiteral("--strict-mcp-config"),
+    };
+    if (!mcpConfigFile.isEmpty()) {
+        args << QStringLiteral("--mcp-config") << QDir::toNativeSeparators(mcpConfigFile)
+             << QStringLiteral("--permission-prompt-tool")
+             << McpServer::qualifiedName(QString::fromLatin1(ManagementTools::kApproveTool));
+    }
+    args += QStringList {
         QStringLiteral("--permission-mode"),
         QStringLiteral("acceptEdits"),
         QStringLiteral("--append-system-prompt-file"),
@@ -133,6 +148,27 @@ bool ClaudeCodeRun::resolveCommand(const QString& command, const QStringList& ar
     return true;
 }
 
+QProcessEnvironment ClaudeCodeRun::processEnvironment(BillingKind billing)
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (billing == BillingKind::Subscription) {
+        // With an API key in the environment Claude Code would bill that key
+        // instead of the user's subscription.
+        env.remove(QStringLiteral("ANTHROPIC_API_KEY"));
+        env.remove(QStringLiteral("ANTHROPIC_AUTH_TOKEN"));
+    }
+    env.insert(QStringLiteral("MCP_TOOL_TIMEOUT"), QStringLiteral("86400000"));
+    for (const QString& name : { QStringLiteral("NO_PROXY"), QStringLiteral("no_proxy") }) {
+        QString value = env.value(name);
+        for (const QString& host : { QStringLiteral("127.0.0.1"), QStringLiteral("localhost") }) {
+            if (!value.split(QLatin1Char(',')).contains(host))
+                value += (value.isEmpty() ? QString() : QStringLiteral(",")) + host;
+        }
+        env.insert(name, value);
+    }
+    return env;
+}
+
 RunOutcome ClaudeCodeRun::outcomeFrom(const QString& finalText, bool isError, QString* summary)
 {
     // The last marker line wins.
@@ -175,12 +211,29 @@ void ClaudeCodeRun::start()
         end(RunOutcome::Failed, tr("Cannot write the prompt file."));
         return;
     }
-    m_promptFile->write(TaskPrompt::system(ws, setup().workspaceDir, *agent, *room, true).toUtf8());
+    const bool messaging = setup().mcp && setup().mcp->isRunning();
+    m_promptFile->write(
+        TaskPrompt::system(ws, setup().workspaceDir, *agent, *room, true, messaging).toUtf8());
     m_promptFile->flush();
+
+    // The app's MCP server, with a token for this run only: Claude Code asks
+    // its permission questions there, and sends messages.
+    m_mcp = setup().mcp;
+    if (m_mcp && m_mcp->isRunning()) {
+        m_token = m_mcp->issueToken(agentId());
+        m_mcpFile = std::make_unique<QTemporaryFile>(
+            QDir::temp().filePath(QStringLiteral("thunderhead-mcp-XXXXXX.json")));
+        const QByteArray config = m_mcp->clientConfig(m_token);
+        if (!m_mcpFile->open() || m_mcpFile->write(config) != config.size()
+            || !m_mcpFile->flush()) {
+            end(RunOutcome::Failed, tr("Cannot write the MCP configuration."));
+            return;
+        }
+    }
 
     const QStringList args = buildArguments(*agent, room->location.path,
         agent->provider.model.isEmpty() ? m_provider.defaultModel : agent->provider.model,
-        m_promptFile->fileName());
+        m_promptFile->fileName(), m_mcpFile ? m_mcpFile->fileName() : QString());
     QString program;
     QStringList wrapped;
     QString error;
@@ -193,14 +246,7 @@ void ClaudeCodeRun::start()
     m_process->setProgram(program);
     m_process->setArguments(wrapped);
     m_process->setWorkingDirectory(room->location.path);
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    if (m_provider.billing == BillingKind::Subscription) {
-        // With an API key in the environment Claude Code would bill that key
-        // instead of the user's subscription.
-        env.remove(QStringLiteral("ANTHROPIC_API_KEY"));
-        env.remove(QStringLiteral("ANTHROPIC_AUTH_TOKEN"));
-    }
-    m_process->setProcessEnvironment(env);
+    m_process->setProcessEnvironment(processEnvironment(m_provider.billing));
     connect(m_process, &QProcess::readyReadStandardOutput, this, &ClaudeCodeRun::onStdout);
     connect(m_process, &QProcess::readyReadStandardError, this, [this] {
         m_stderr += m_process->readAllStandardError();
@@ -217,18 +263,23 @@ void ClaudeCodeRun::start()
     setState(static_cast<int>(AgentState::Thinking));
     m_process->start();
     // The task goes in on stdin; closing it tells Claude Code that is all.
-    m_process->write(TaskPrompt::task(*task).toUtf8());
+    m_process->write(TaskPrompt::task(*task, setup().inbox).toUtf8());
     m_process->closeWriteChannel();
 }
 
 void ClaudeCodeRun::halt()
 {
+    if (m_mcp && !m_token.isEmpty())
+        m_mcp->revokeToken(m_token); // cancels any question still waiting
+    m_token.clear();
     if (m_process) {
         m_process->disconnect(this);
         m_process->kill();
+        m_process->waitForFinished(2000); // so its files can be removed
         m_process->deleteLater();
         m_process = nullptr;
     }
+    m_mcpFile.reset(); // the token is revoked; remove the file that held it
 }
 
 void ClaudeCodeRun::onStdout()

@@ -1,6 +1,7 @@
 #include "gui/MainWindow.h"
 
 #include "core/AppInfo.h"
+#include "core/mcp/McpServer.h"
 #include "core/model/ExampleWorkspace.h"
 #include "core/model/Workspace.h"
 #include "core/persistence/WorkspaceStore.h"
@@ -12,7 +13,7 @@
 #include "gui/panels/DebugPanel.h"
 #include "gui/panels/ProjectBoardWidget.h"
 #include "gui/panels/SpendingView.h"
-#include "gui/PlaceholderPanel.h"
+#include "gui/panels/ThunderheadChat.h"
 #include "gui/world/WorldScene.h"
 #include "gui/WorldView.h"
 
@@ -38,6 +39,7 @@ namespace {
 
 constexpr int kLayoutVersion = 2; // bump when the default dock layout changes
 constexpr const char* kLastWorkspaceKey = "workspace/lastDir";
+constexpr const char* kThunderheadModelKey = "thunderhead/model";
 
 bool fail(QString* error, const QString& message)
 {
@@ -57,11 +59,8 @@ MainWindow::MainWindow(QWidget* parent)
     setCentralWidget(m_worldView);
     setDockNestingEnabled(true);
 
-    addPanelDock(kChatDock, tr("Thunderhead"),
-        new PlaceholderPanel(tr("Thunderhead chat"),
-            tr("Talk to the Thunderhead, give it goals and answer its approval requests."),
-            QStringLiteral("M5")),
-        Qt::RightDockWidgetArea);
+    m_chatPanel = new ThunderheadChat(this);
+    addPanelDock(kChatDock, tr("Thunderhead"), m_chatPanel, Qt::RightDockWidgetArea);
     m_inspector = new AgentInspector(this);
     addPanelDock(kInspectorDock, tr("Agent Inspector"), m_inspector, Qt::RightDockWidgetArea);
     m_board = new ProjectBoardWidget(this);
@@ -195,6 +194,9 @@ void MainWindow::createMenus()
     QAction* providersAction
         = settingsMenu->addAction(tr("&Providers..."), this, &MainWindow::showProviderSettings);
     providersAction->setObjectName(QStringLiteral("action.providers"));
+    QAction* modelAction = settingsMenu->addAction(
+        tr("&Thunderhead Model..."), this, &MainWindow::chooseThunderheadModel);
+    modelAction->setObjectName(QStringLiteral("action.thunderheadModel"));
 
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(tr("&About %1").arg(core::AppInfo::name()), this, &MainWindow::showAbout);
@@ -226,6 +228,31 @@ void MainWindow::showProviderSettings()
     ProviderSettingsDialog dialog(
         &m_providers, m_secrets.get(), core::ProviderRegistry::defaultPath(), this);
     dialog.exec();
+}
+
+QString MainWindow::thunderheadModel()
+{
+    const QString model = QSettings().value(QLatin1String(kThunderheadModelKey)).toString();
+    return model.trimmed().isEmpty() ? QString::fromLatin1(core::Thunderhead::kDefaultModel)
+                                     : model.trimmed();
+}
+
+void MainWindow::chooseThunderheadModel()
+{
+    const QStringList models
+        = { QStringLiteral("opus"), QStringLiteral("fable"), QStringLiteral("sonnet") };
+    const QString current = thunderheadModel();
+    bool ok = false;
+    const QString chosen = QInputDialog::getItem(this, tr("Thunderhead Model"),
+        tr("The Claude model the Thunderhead runs on (an alias such as opus, or a full model "
+           "name). It takes effect the next time the Thunderhead starts."),
+        models.contains(current) ? models : QStringList { current } + models, 0, true, &ok)
+                               .trimmed();
+    if (!ok || chosen.isEmpty())
+        return;
+    QSettings().setValue(QLatin1String(kThunderheadModelKey), chosen);
+    if (m_thunderhead)
+        m_thunderhead->setModel(chosen);
 }
 
 void MainWindow::editAgentInteractive(const QString& agentId)
@@ -340,7 +367,10 @@ void MainWindow::openStartupWorkspace()
 
 void MainWindow::detachPanels()
 {
-    // Runs go first: they hold on to the workspace.
+    // The Thunderhead first (it uses the runs), then the runs: they hold on
+    // to the workspace.
+    m_chatPanel->setSources(nullptr, nullptr, nullptr);
+    m_thunderhead.reset();
     m_board->setRuntime(nullptr);
     m_worldView->worldScene()->setRuntime(nullptr);
     m_runtime.reset();
@@ -380,6 +410,24 @@ void MainWindow::attachPanels()
             });
         m_board->setRuntime(m_runtime.get());
         m_worldView->worldScene()->setRuntime(m_runtime.get());
+
+        core::ThunderheadContext context;
+        context.workspace = ws;
+        context.workspaceDir = m_workspaceDir;
+        context.monitor = &m_activity;
+        context.approvals = &m_approvals;
+        context.safety = &m_safety;
+        context.ledger = &m_ledger;
+        context.providers = &m_providers;
+        context.runtime = m_runtime.get();
+        m_thunderhead = std::make_unique<core::Thunderhead>(context);
+        m_thunderhead->setModel(thunderheadModel());
+        if (!m_thunderhead->mcpServer()->isRunning())
+            statusBar()->showMessage(
+                tr("The local MCP server did not start: agents on Claude Code cannot ask for "
+                   "approval, and the Thunderhead cannot run."),
+                15000);
+        m_chatPanel->setSources(m_thunderhead.get(), &m_approvals, ws);
     }
 }
 

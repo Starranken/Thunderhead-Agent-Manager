@@ -289,6 +289,38 @@ private slots:
         QCOMPARE(
             args.count(QStringLiteral("--add-dir")), 1); // the project itself is the working dir
         QVERIFY(joined.contains(QStringLiteral("--model opus")));
+        // Without the app's MCP server nothing can be asked...
+        QVERIFY(!args.contains(QStringLiteral("--permission-prompt-tool")));
+        QVERIFY(!args.contains(QStringLiteral("--mcp-config")));
+
+        // ...with it, permission prompts and messages go there.
+        const QStringList withMcp = ClaudeCodeRun::buildArguments(agent,
+            QStringLiteral("/p/project"), QStringLiteral("opus"), QStringLiteral("/tmp/prompt.txt"),
+            QStringLiteral("/tmp/mcp.json"));
+        QCOMPARE(withMcp.at(withMcp.indexOf(QStringLiteral("--permission-prompt-tool")) + 1),
+            QStringLiteral("mcp__thunderhead__approve"));
+        QCOMPARE(withMcp.at(withMcp.indexOf(QStringLiteral("--mcp-config")) + 1),
+            QDir::toNativeSeparators(QStringLiteral("/tmp/mcp.json")));
+        QVERIFY(withMcp.contains(QStringLiteral("--strict-mcp-config")));
+        const QString allowedWithMcp
+            = withMcp.at(withMcp.indexOf(QStringLiteral("--allowedTools")) + 1);
+        QVERIFY(allowedWithMcp.contains(QStringLiteral("mcp__thunderhead__send_message")));
+        QVERIFY(allowedWithMcp.contains(QStringLiteral("mcp__thunderhead__ask_thunderhead")));
+        QVERIFY(!allowedWithMcp.contains(QStringLiteral("approve")));
+
+        // The child's environment: no API keys on a subscription, never via a
+        // proxy to the local server.
+        qputenv("ANTHROPIC_API_KEY", "sk-test");
+        qputenv("NO_PROXY", "example.com");
+        const QProcessEnvironment env
+            = ClaudeCodeRun::processEnvironment(BillingKind::Subscription);
+        qunsetenv("ANTHROPIC_API_KEY");
+        qunsetenv("NO_PROXY");
+        QVERIFY(!env.contains(QStringLiteral("ANTHROPIC_API_KEY")));
+        QCOMPARE(env.value(QStringLiteral("NO_PROXY")),
+            QStringLiteral("example.com,127.0.0.1,localhost"));
+        QVERIFY(env.value(QStringLiteral("no_proxy")).contains(QStringLiteral("127.0.0.1")));
+        QVERIFY(env.value(QStringLiteral("MCP_TOOL_TIMEOUT")).toLongLong() >= 3600000);
     }
 
     void claudeCodeOutcomes()

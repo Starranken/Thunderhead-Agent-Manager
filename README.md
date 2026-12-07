@@ -11,10 +11,17 @@ pixel-art world.
   you before any real-world action.
 - Secrets stay on your machine, in the operating system's credential store.
 
-**Status:** early development. M0–M3 are done: the skeleton, the data model and saving, the
-pixel-art world, and the safety core (permissions, approvals, spending, secure API keys). M4
-(agents working on tasks with Ollama, PolyStrata and Claude Code) is in progress. See
+**Status:** early development. M0–M5 are done: the skeleton, the data model and saving, the
+pixel-art world, the safety core (permissions, approvals, spending, secure API keys), agents
+working on tasks with Ollama, PolyStrata and Claude Code, and the Thunderhead itself, which you
+talk to in its chat. M6 (the example project end to end, and a setup wizard) completes v1. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+
+**Talking to the Thunderhead.** It runs on [Claude Code](https://code.claude.com) with your own
+subscription, so install Claude Code and sign in first (`claude`, then `/login`). Then write to it
+in the Thunderhead panel. It plans the work, creates tasks on the project boards, gives them to
+agents and reports back when they finish. New teams, project folders and wider permissions wait
+for your approval, as cards in the chat and in the Approvals panel.
 
 Platforms: Windows and Linux first; macOS later.
 

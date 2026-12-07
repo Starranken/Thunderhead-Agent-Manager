@@ -136,6 +136,8 @@ QString nameOf(ActionKind kind)
         return QStringLiteral("create_team");
     case ActionKind::ChangePermissions:
         return QStringLiteral("change_permissions");
+    case ActionKind::Other:
+        return QStringLiteral("other");
     }
     return {};
 }
@@ -165,6 +167,8 @@ QString displayName(ActionKind kind)
         return tr("Create a team");
     case ActionKind::ChangePermissions:
         return tr("Change permissions");
+    case ActionKind::Other:
+        return tr("Other action");
     }
     return {};
 }
@@ -192,6 +196,7 @@ QString ActionRequest::describe() const
     case ActionKind::ExternalMessage:
     case ActionKind::CreateTeam:
     case ActionKind::ChangePermissions:
+    case ActionKind::Other:
         return displayName(kind);
     }
     return displayName(kind);
@@ -325,6 +330,8 @@ Decision PermissionEnforcer::check(const ActionRequest& action) const
         return ask(tr("Messages that leave this computer always need your approval."));
     case ActionKind::ChangePermissions:
         return ask(tr("Use checkProfileChange() to judge a permission change."));
+    case ActionKind::Other:
+        return ask(tr("This action needs your approval."));
     default:
         break;
     }
@@ -525,6 +532,7 @@ bool PermissionEnforcer::grant(PermissionProfile& profile, const ActionRequest& 
     case ActionKind::ExternalMessage:
     case ActionKind::CreateTeam:
     case ActionKind::ChangePermissions:
+    case ActionKind::Other:
         return false;
     }
     return false;

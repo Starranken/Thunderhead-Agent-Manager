@@ -21,6 +21,7 @@ enum class ActionKind {
     ExternalMessage, // email, chat or any message leaving this machine
     CreateTeam, // a new project room
     ChangePermissions, // widening an agent's permission profile
+    Other, // any other real-world action; always asks (e.g. request_approval)
 };
 
 QString nameOf(ActionKind kind);

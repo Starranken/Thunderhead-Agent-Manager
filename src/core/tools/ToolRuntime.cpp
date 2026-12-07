@@ -1,5 +1,6 @@
 #include "core/tools/ToolRuntime.h"
 
+#include "core/bus/MessageBus.h"
 #include "core/model/Workspace.h"
 #include "core/runtime/ActivityMonitor.h"
 #include "core/safety/ApprovalQueue.h"
@@ -118,9 +119,19 @@ ToolRuntime::~ToolRuntime()
     m_pending.clear();
 }
 
+void ToolRuntime::setMessageBus(MessageBus* bus)
+{
+    m_bus = bus;
+}
+
+bool ToolRuntime::hasMessaging() const
+{
+    return !m_bus.isNull();
+}
+
 // ------------------------------------------------------------------ Specs
 
-QList<ToolSpec> ToolRuntime::specsFor(const QStringList& roleTools)
+QList<ToolSpec> ToolRuntime::specsFor(const QStringList& roleTools, bool messaging)
 {
     QList<ToolSpec> specs;
     auto has = [&](const char* name) { return roleTools.contains(QLatin1String(name)); };
@@ -166,6 +177,18 @@ QList<ToolSpec> ToolRuntime::specsFor(const QStringList& roleTools)
                        { QStringLiteral("args"),
                            stringListProp(QStringLiteral("Arguments after the action")) } },
                 { QStringLiteral("action"), QStringLiteral("args") }) };
+
+    if (messaging) {
+        specs << ToolSpec { QStringLiteral("send_message"),
+            QStringLiteral("Send a short message to another room (team) along the hallways."),
+            schema({ { QStringLiteral("to_room"), stringProp(QStringLiteral("Room id or name")) },
+                       { QStringLiteral("text"), stringProp(QStringLiteral("The message")) } },
+                { QStringLiteral("to_room"), QStringLiteral("text") }) };
+        specs << ToolSpec { QStringLiteral("ask_thunderhead"),
+            QStringLiteral("Ask your manager, the Thunderhead, for a decision or information."),
+            schema({ { QStringLiteral("question"), stringProp(QStringLiteral("What you need")) } },
+                { QStringLiteral("question") }) };
+    }
 
     specs << ToolSpec { QStringLiteral("complete_task"),
         QStringLiteral("Call when your task is finished. Summarise what you did and what changed, "
@@ -277,6 +300,38 @@ void ToolRuntime::run(const ToolContext& context, const ToolCall& call, Done don
                   .toString()
                   .trimmed();
         o.output = o.taskCompleted ? tr("Task marked done.") : tr("Task marked blocked.");
+        done(o);
+        return;
+    }
+
+    // Messages go through the bus, which checks the route.
+    if (call.name == QLatin1String("send_message")
+        || call.name == QLatin1String("ask_thunderhead")) {
+        if (!m_bus) {
+            done(failure(tr("Messaging is not available.")));
+            return;
+        }
+        const bool ask = call.name == QLatin1String("ask_thunderhead");
+        QString target = ask ? Workspace::thunderheadRoomId()
+                             : args.value(QStringLiteral("to_room")).toString().trimmed();
+        if (!ask && !m_workspace.room(target)) {
+            for (const Room& r : m_workspace.rooms()) {
+                if (r.name.compare(target, Qt::CaseInsensitive) == 0)
+                    target = r.id;
+            }
+        }
+        QString sendError;
+        const QString id = m_bus->send(context.agentId, target,
+            args.value(ask ? QStringLiteral("question") : QStringLiteral("text")).toString(),
+            &sendError);
+        if (id.isEmpty()) {
+            done(failure(sendError));
+            return;
+        }
+        ToolOutcome o;
+        o.output = ask ? tr("The Thunderhead has your question. Carry on with what you can, or "
+                            "call block_task if you cannot continue without an answer.")
+                       : tr("Sent.");
         done(o);
         return;
     }
