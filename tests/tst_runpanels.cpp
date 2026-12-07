@@ -190,7 +190,7 @@ private slots:
         QVERIFY(cloudRow >= 0);
         QVERIFY(table->item(cloudRow, gui::ModelsDialog::RecordColumn)
                     ->text()
-                    .contains(QStringLiteral("1 runs")));
+                    .startsWith(QStringLiteral("1 run:")));
         // Local models are free and cannot be priced.
         const int localRow = 1 - cloudRow;
         QVERIFY(!(table->item(localRow, gui::ModelsDialog::InputPriceColumn)->flags()
