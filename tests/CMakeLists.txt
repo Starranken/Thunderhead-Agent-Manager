@@ -22,6 +22,7 @@ thunderhead_add_test(tst_providers LIBS thunderhead_core)
 thunderhead_add_test(tst_toolruntime LIBS thunderhead_core)
 thunderhead_add_test(tst_mcpserver LIBS thunderhead_core)
 thunderhead_add_test(tst_thunderheadtools LIBS thunderhead_core)
+thunderhead_add_test(tst_routing LIBS thunderhead_core)
 
 # A stand-in for the Claude Code CLI, used by tst_agentrun.
 qt_add_executable(fake_claude support/fake_claude.cpp)

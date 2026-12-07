@@ -184,8 +184,18 @@ void ProjectBoardWidget::refreshCards()
     if (m_workspace && !m_roomId.isEmpty()) {
         for (const core::Task& task : m_workspace->tasksInRoom(m_roomId)) {
             const core::Agent* assignee = m_workspace->agent(task.assigneeId);
-            const QString text
-                = assignee ? tr("%1\n— %2").arg(task.title, assignee->name) : task.title;
+            QString text = assignee ? tr("%1\n— %2").arg(task.title, assignee->name) : task.title;
+            // A chain: what it waits for.
+            QStringList waits;
+            for (const QString& dep : task.dependsOn) {
+                const core::Task* d = m_workspace->task(dep);
+                if (d && d->status != core::TaskStatus::Done)
+                    waits << d->title;
+            }
+            if (!waits.isEmpty())
+                text += QLatin1Char('\n') + tr("⏳ after %1").arg(waits.join(QStringLiteral(", ")));
+            else if (task.startWhenReady)
+                text += QLatin1Char('\n') + tr("⏳ starting soon");
             auto* item = new QListWidgetItem(text);
             item->setData(kTaskIdRole, task.id);
             item->setToolTip(task.description.isEmpty() ? task.title : task.description);

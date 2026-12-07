@@ -1,6 +1,7 @@
 #include "core/safety/PermissionEnforcer.h"
 
 #include "core/model/Workspace.h"
+#include "core/providers/ProviderRegistry.h"
 #include "core/safety/ApprovalQueue.h"
 #include "core/spending/SpendLedger.h"
 
@@ -273,11 +274,12 @@ bool PermissionEnforcer::isInside(const QString& resolvedPath, const QString& re
 
 // ------------------------------------------------------------------ Enforcer
 
-PermissionEnforcer::PermissionEnforcer(
-    const Workspace& workspace, const SafetySwitch* safety, const SpendLedger* ledger)
+PermissionEnforcer::PermissionEnforcer(const Workspace& workspace, const SafetySwitch* safety,
+    const SpendLedger* ledger, const ProviderRegistry* providers)
     : m_workspace(workspace)
     , m_safety(safety)
     , m_ledger(ledger)
+    , m_providers(providers)
 {
 }
 
@@ -439,6 +441,20 @@ Decision PermissionEnforcer::checkSpend(const Agent& agent, const ActionRequest&
         return deny(tr("Invalid cost."));
     if (action.costUsd == 0.0)
         return allow();
+    // The provider's budget, shared by every agent using it.
+    if (const ProviderConfig* provider = m_providers && !action.providerId.isEmpty()
+            ? m_providers->provider(action.providerId)
+            : nullptr) {
+        const double spent = m_ledger ? m_ledger->spentTodayByProviderUsd(provider->id) : 0.0;
+        if (spent + action.costUsd > provider->dailyBudgetUsd + 1e-9)
+            return ask(tr("%1 wants to spend about $%2 on %3, which has spent $%4 of its $%5 daily "
+                          "budget today.")
+                           .arg(agent.name)
+                           .arg(action.costUsd, 0, 'f', 4)
+                           .arg(provider->displayName)
+                           .arg(spent, 0, 'f', 2)
+                           .arg(provider->dailyBudgetUsd, 0, 'f', 2));
+    }
     const double spentToday = m_ledger ? m_ledger->spentTodayUsd(agent.id) : 0.0;
     const double limit = agent.permissions.spendLimitUsd;
     if (spentToday + action.costUsd <= limit + 1e-9)

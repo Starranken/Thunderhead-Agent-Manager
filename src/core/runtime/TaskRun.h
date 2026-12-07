@@ -10,7 +10,11 @@
 namespace thunderhead::core {
 
 class ActivityMonitor;
+class ApprovalQueue;
 class McpServer;
+class ModelCatalog;
+class ProviderRegistry;
+class SafetySwitch;
 class SpendLedger;
 class Workspace;
 struct Agent;
@@ -40,6 +44,21 @@ struct RunSetup {
     McpServer* mcp = nullptr;
     // Hallway messages waiting in the task's room, handed to the agent.
     QStringList inbox;
+    // For paid model calls: prices, budgets, and asking you.
+    const ModelCatalog* catalog = nullptr;
+    const ProviderRegistry* providers = nullptr;
+    ApprovalQueue* approvals = nullptr;
+    const SafetySwitch* safety = nullptr;
+};
+
+// What a run used, for the record of how each model does.
+struct RunTotals {
+    QString providerId;
+    QString model;
+    int turns = 0;
+    qint64 inputTokens = 0;
+    qint64 outputTokens = 0;
+    double costUsd = 0.0;
 };
 
 // One agent working on one task, start to finish. Subclasses drive a
@@ -53,6 +72,7 @@ public:
     QString agentId() const { return m_setup.agentId; }
     QString taskId() const { return m_setup.taskId; }
     bool hasEnded() const { return m_ended; }
+    const RunTotals& totals() const { return m_totals; }
 
     virtual void start() = 0;
     // Stops the run; ended(Stopped) follows unless it already ended.
@@ -69,6 +89,8 @@ protected:
     const RunSetup& setup() const { return m_setup; }
     void output(const QString& text) const; // to the inspector
     void setState(int state, const QString& detail = {}) const; // an AgentState
+
+    RunTotals m_totals;
 
 private:
     RunSetup m_setup;

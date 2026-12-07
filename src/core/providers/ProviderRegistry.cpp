@@ -42,6 +42,7 @@ QJsonObject toJson(const ProviderConfig& p)
         { QStringLiteral("maxConcurrent"), p.maxConcurrent },
         { QStringLiteral("enabled"), p.enabled },
         { QStringLiteral("hasStoredKey"), p.hasStoredKey },
+        { QStringLiteral("dailyBudgetUsd"), p.dailyBudgetUsd },
     };
 }
 
@@ -59,6 +60,7 @@ bool fromJson(const QJsonObject& o, ProviderConfig* out)
     p.maxConcurrent = o.value(QStringLiteral("maxConcurrent")).toInt(1);
     p.enabled = o.value(QStringLiteral("enabled")).toBool(true);
     p.hasStoredKey = o.value(QStringLiteral("hasStoredKey")).toBool(false);
+    p.dailyBudgetUsd = qMax(0.0, o.value(QStringLiteral("dailyBudgetUsd")).toDouble(0.0));
     *out = p;
     return true;
 }
@@ -139,6 +141,25 @@ QList<ProviderConfig> ProviderRegistry::defaults()
         make("polystrata", tr("PolyStrata"), ProviderKind::OpenAICompatible, BillingKind::Local,
             "http://127.0.0.1:8080/v1", "", 1),
     };
+}
+
+QList<ProviderConfig> ProviderRegistry::presets()
+{
+    // Addresses of each service's OpenAI-compatible API. Models are left
+    // empty: each agent names its own (Settings → Models lists them).
+    QList<ProviderConfig> list = defaults();
+    const auto paid = [](const char* id, const QString& name, const char* url, int concurrent) {
+        return make(
+            id, name, ProviderKind::OpenAICompatible, BillingKind::ApiKey, url, "", concurrent);
+    };
+    list << paid(
+        "gemini", tr("Google Gemini"), "https://generativelanguage.googleapis.com/v1beta/openai", 4)
+         << paid("mistral", tr("Mistral"), "https://api.mistral.ai/v1", 4)
+         << paid("nvidia-nim", tr("NVIDIA NIM"), "https://integrate.api.nvidia.com/v1", 4)
+         << paid("hyperbolic", tr("Hyperbolic"), "https://api.hyperbolic.xyz/v1", 4)
+         << paid("aimlapi", tr("AIML API"), "https://api.aimlapi.com/v1", 4)
+         << paid("zai", tr("Z.ai"), "https://api.z.ai/api/paas/v4", 4);
+    return list;
 }
 
 QString ProviderRegistry::defaultPath()
@@ -230,6 +251,8 @@ QString ProviderRegistry::validate(const ProviderConfig& p, bool isNew) const
         return tr("A provider needs a name.");
     if (p.maxConcurrent < 1 || p.maxConcurrent > 64)
         return tr("Requests at once must be between 1 and 64.");
+    if (!(p.dailyBudgetUsd >= 0.0) || p.dailyBudgetUsd > 100000.0)
+        return tr("The daily budget must be between $0 and $100,000.");
     if (p.kind != ProviderKind::ClaudeCode) {
         const QUrl url(p.baseUrl);
         if (!url.isValid()

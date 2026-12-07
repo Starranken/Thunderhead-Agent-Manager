@@ -15,8 +15,11 @@ class ApprovalQueue;
 class McpCall;
 class McpServer;
 class MessageBus;
+class ModelCatalog;
 class PermissionBridge;
+class ProviderHealth;
 class ProviderRegistry;
+class TaskScheduler;
 class RuntimeManager;
 class SafetySwitch;
 class SpendLedger;
@@ -36,6 +39,9 @@ struct ThunderheadContext {
     const ProviderRegistry* providers = nullptr;
     RuntimeManager* runtime = nullptr;
     MessageBus* bus = nullptr;
+    TaskScheduler* scheduler = nullptr; // checked starts and chains
+    ProviderHealth* health = nullptr; // are model servers up
+    ModelCatalog* catalog = nullptr; // what each model is and costs
     // report_to_user: a status line in the chat.
     std::function<void(const QString& text)> reportToUser;
 };
@@ -81,15 +87,23 @@ private:
     void vetoMessage(McpCall* call);
     void requestApproval(McpCall* call);
     void reportToUser(McpCall* call);
+    void listModels(McpCall* call);
+    void rateModel(McpCall* call);
+    void checkProviders(McpCall* call);
+    void createRole(McpCall* call);
+    void updateRole(McpCall* call);
+
+    // Starts a task now (checking its provider first), or queues it to
+    // start by itself once what it depends on is done.
+    void startOrQueue(McpCall* call, const QString& taskId, const QString& prefix);
+    QJsonObject modelsJson(const QString& providerFilter, bool all) const;
+    QStringList resolveTasks(const QJsonValue& keys, QString* error) const;
 
     // Lookups accept an id or (if unique) a name, case-insensitively.
     const Room* findRoom(const QString& key) const;
     const Agent* findAgent(const QString& key) const;
     const Task* findTask(const QString& key) const;
     bool refuseIfPaused(McpCall* call) const;
-    // Moves an agent to a room along open hallways. False (and why) if it
-    // cannot go there now.
-    bool moveAgentTo(const Agent& agent, const QString& roomId, QString* error);
 
     // Asks the user; `then` runs with the answer unless the call is gone.
     using Then = std::function<void(McpCall* call, bool approved, const QString& note)>;

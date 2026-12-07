@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/providers/ModelCatalog.h"
+#include "core/providers/ProviderHealth.h"
 #include "core/providers/ProviderRegistry.h"
 #include "core/runtime/ActivityMonitor.h"
 #include "core/runtime/RuntimeManager.h"
@@ -60,6 +62,8 @@ public:
     core::ApprovalQueue* approvalQueue() { return &m_approvals; }
     core::SpendLedger* spendLedger() { return &m_ledger; }
     core::ProviderRegistry* providerRegistry() { return &m_providers; }
+    core::ModelCatalog* modelCatalog() { return &m_catalog; }
+    core::ProviderHealth* providerHealth() const { return m_health.get(); }
     core::SecretStore* secretStore() const { return m_secrets.get(); }
     core::RuntimeManager* runtimeManager() const { return m_runtime.get(); }
     // The open workspace's Thunderhead (null without a workspace).
@@ -105,6 +109,7 @@ private:
     void createSafetyToolbar();
     void showProviderSettings();
     void chooseThunderheadModel();
+    void showModels();
     void editAgentInteractive(const QString& agentId);
     void newAgentInteractive(const QString& roomId);
     void showAbout();
@@ -131,7 +136,9 @@ private:
     core::ApprovalQueue m_approvals;
     core::SpendLedger m_ledger;
     core::ProviderRegistry m_providers;
+    core::ModelCatalog m_catalog;
     std::unique_ptr<core::SecretStore> m_secrets;
+    std::unique_ptr<core::ProviderHealth> m_health; // uses the secret store
 
     WorldView* m_worldView = nullptr;
     AgentInspector* m_inspector = nullptr;

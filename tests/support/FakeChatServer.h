@@ -58,8 +58,14 @@ public:
         }
     }
     void setModels(const QStringList& models) { m_models = models; }
+    // GET /models answers with this status (200: the list).
+    int modelsStatus = 200;
+    // Ollama's POST /api/show, by model name.
+    QHash<QString, QJsonObject> showReplies;
 
     QList<QJsonObject> requests; // chat request bodies, in order
+    QList<QByteArray> authorizations; // Authorization header of every request
+    int modelListings = 0; // GET /models requests
     int open = 0; // chat requests being handled now
     int maxOpen = 0; // most at once
 
@@ -141,8 +147,30 @@ private:
         const QByteArray body = buffer.mid(headerEnd + 4, length);
         const QByteArray requestLine = header.left(header.indexOf('\r'));
         m_buffers.remove(socket);
+        QByteArray auth;
+        for (const QByteArray& line : header.split('\n')) {
+            if (line.toLower().startsWith("authorization:"))
+                auth = line.mid(14).trimmed();
+        }
+        authorizations << auth;
 
+        if (requestLine.contains("/api/show")) {
+            const QString model
+                = QJsonDocument::fromJson(body).object().value(QStringLiteral("model")).toString();
+            if (!showReplies.contains(model)) {
+                write(socket, 404, "application/json", R"({"error":"model not found"})");
+                return;
+            }
+            write(socket, 200, "application/json",
+                QJsonDocument(showReplies.value(model)).toJson(QJsonDocument::Compact));
+            return;
+        }
         if (requestLine.startsWith("GET") && requestLine.contains("/models")) {
+            ++modelListings;
+            if (modelsStatus != 200) {
+                write(socket, modelsStatus, "application/json", R"({"error":{"message":"nope"}})");
+                return;
+            }
             QJsonArray data;
             for (const QString& m : std::as_const(m_models))
                 data.append(QJsonObject { { QStringLiteral("id"), m } });

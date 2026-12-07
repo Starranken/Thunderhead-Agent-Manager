@@ -202,6 +202,9 @@ void ClaudeCodeRun::start()
         return;
     }
     m_roomId = room->id;
+    m_totals.providerId = m_provider.id;
+    m_totals.model
+        = agent->provider.model.isEmpty() ? m_provider.defaultModel : agent->provider.model;
 
     // The system prompt goes in a file: it can be long, and command lines
     // (especially through cmd.exe) are a poor place for free text.
@@ -374,6 +377,10 @@ void ClaudeCodeRun::handleEvent(const QJsonObject& event)
                 usage.note
                     = tr("Claude Code's estimate at API prices: $%1").arg(estimate, 0, 'f', 4);
             setup().ledger->record(usage);
+            m_totals.turns = usage.requests;
+            m_totals.inputTokens = usage.inputTokens;
+            m_totals.outputTokens = usage.outputTokens;
+            m_totals.costUsd = usage.costUsd;
         }
     }
 }

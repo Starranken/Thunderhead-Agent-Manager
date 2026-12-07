@@ -264,6 +264,25 @@ QString Workspace::checkTask(const Task& t, bool isNew) const
         return tr("Tasks belong to project rooms, not the Thunderhead's room.");
     if (!t.assigneeId.isEmpty() && !agent(t.assigneeId))
         return tr("Task \"%1\" is assigned to an unknown agent \"%2\".").arg(t.title, t.assigneeId);
+    for (const QString& dep : t.dependsOn) {
+        if (dep == t.id)
+            return tr("Task \"%1\" cannot wait for itself.").arg(t.title);
+        if (!task(dep))
+            return tr("Task \"%1\" waits for an unknown task \"%2\".").arg(t.title, dep);
+    }
+    // No cycles: following what waits for what must never lead back here.
+    QStringList stack = t.dependsOn;
+    QSet<QString> seen;
+    while (!stack.isEmpty()) {
+        const QString id = stack.takeLast();
+        if (id == t.id)
+            return tr("Task \"%1\" would wait for itself through other tasks.").arg(t.title);
+        if (seen.contains(id))
+            continue;
+        seen.insert(id);
+        if (const Task* other = task(id))
+            stack += other->dependsOn;
+    }
     return {};
 }
 
@@ -474,6 +493,11 @@ bool Workspace::removeTask(const QString& id, QString* error)
         return fail(error, tr("There is no task with id \"%1\".").arg(id));
     m_tasks.removeAt(index);
     notify(&Workspace::entityRemoved, EntityKind::Task, id);
+    // Nothing waits for a task that is gone.
+    for (Task& t : m_tasks) {
+        if (t.dependsOn.removeAll(id) > 0)
+            notify(&Workspace::entityChanged, EntityKind::Task, t.id);
+    }
     return succeed(error);
 }
 

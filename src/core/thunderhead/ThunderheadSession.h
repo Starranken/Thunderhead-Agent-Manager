@@ -65,6 +65,9 @@ public:
     // is put together.
     void setDigestSource(std::function<QStringList()> source) { m_digest = std::move(source); }
     void setBatchDelay(int ms) { m_batchMs = ms; }
+    // While held, no turn is sent (e.g. until model servers are checked);
+    // releasing sends what is pending.
+    void setHeld(bool held);
 
     Status status() const { return m_status; }
     QString statusText() const;
@@ -133,6 +136,7 @@ private:
     bool m_active = false; // you have written since it was last stopped
     bool m_busy = false;
     bool m_stopping = false;
+    bool m_held = false;
 
     QStringList m_pendingUser;
     QStringList m_pendingEvents;

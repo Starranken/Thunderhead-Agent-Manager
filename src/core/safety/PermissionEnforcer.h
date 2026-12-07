@@ -7,6 +7,7 @@
 
 namespace thunderhead::core {
 
+class ProviderRegistry;
 class SpendLedger;
 class Workspace;
 struct ApprovalRequest;
@@ -43,11 +44,13 @@ private:
 //    write) always needs approval; unknown actions are denied;
 //  - network: hosts on allowedHosts (or their subdomains) are allowed;
 //  - spending: allowed while the agent's spending today stays within its
-//    daily limit; beyond it needs approval.
+//    daily limit and, for a model call, its provider's spending today stays
+//    within the provider's daily budget (set by you); beyond either needs
+//    approval.
 class PermissionEnforcer {
 public:
     PermissionEnforcer(const Workspace& workspace, const SafetySwitch* safety = nullptr,
-        const SpendLedger* ledger = nullptr);
+        const SpendLedger* ledger = nullptr, const ProviderRegistry* providers = nullptr);
 
     Decision check(const ActionRequest& action) const;
 
@@ -85,6 +88,7 @@ private:
     const Workspace& m_workspace;
     const SafetySwitch* m_safety;
     const SpendLedger* m_ledger;
+    const ProviderRegistry* m_providers;
 };
 
 } // namespace thunderhead::core

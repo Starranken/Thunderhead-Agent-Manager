@@ -7,6 +7,7 @@
 #include "core/persistence/WorkspaceStore.h"
 #include "core/safety/PermissionEnforcer.h"
 #include "gui/dialogs/AgentDialog.h"
+#include "gui/dialogs/ModelsDialog.h"
 #include "gui/dialogs/ProviderSettingsDialog.h"
 #include "gui/panels/AgentInspector.h"
 #include "gui/panels/ApprovalPanel.h"
@@ -74,6 +75,10 @@ MainWindow::MainWindow(QWidget* parent)
     // Safety: approvals, "always allow", and the global pause.
     m_secrets = core::SecretStore::createSystemStore();
     m_providers.load(core::ProviderRegistry::defaultPath()); // defaults if missing or unreadable
+    m_catalog.load(core::ModelCatalog::defaultPath());
+    m_catalog.setAutoSavePath(core::ModelCatalog::defaultPath());
+    m_health = std::make_unique<core::ProviderHealth>(&m_providers, m_secrets.get(), &m_catalog);
+    connect(&m_providers, &core::ProviderRegistry::changed, this, [this] { m_health->forget(); });
     connect(&m_approvals, &core::ApprovalQueue::countChanged, this, [approvalsDock](int n) {
         approvalsDock->setWindowTitle(n > 0 ? tr("Approvals (%1)").arg(n) : tr("Approvals"));
     });
@@ -197,6 +202,9 @@ void MainWindow::createMenus()
     QAction* modelAction = settingsMenu->addAction(
         tr("&Thunderhead Model..."), this, &MainWindow::chooseThunderheadModel);
     modelAction->setObjectName(QStringLiteral("action.thunderheadModel"));
+    QAction* modelsAction
+        = settingsMenu->addAction(tr("&Models..."), this, &MainWindow::showModels);
+    modelsAction->setObjectName(QStringLiteral("action.models"));
 
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     helpMenu->addAction(tr("&About %1").arg(core::AppInfo::name()), this, &MainWindow::showAbout);
@@ -291,6 +299,15 @@ void MainWindow::newAgentInteractive(const QString& roomId)
 void MainWindow::setSecretStore(std::unique_ptr<core::SecretStore> store)
 {
     m_secrets = std::move(store);
+    m_health->setSecretStore(m_secrets.get());
+    if (m_runtime)
+        m_runtime->setSecretStore(m_secrets.get());
+}
+
+void MainWindow::showModels()
+{
+    ModelsDialog dialog(&m_catalog, &m_providers, m_health.get(), &m_ledger, this);
+    dialog.exec();
 }
 
 void MainWindow::showAbout()
@@ -408,6 +425,8 @@ void MainWindow::attachPanels()
                                               : QStringLiteral(": ") + summary.left(120)),
                     10000);
             });
+        m_runtime->setSecretStore(m_secrets.get());
+        m_runtime->setModelCatalog(&m_catalog);
         m_board->setRuntime(m_runtime.get());
         m_worldView->worldScene()->setRuntime(m_runtime.get());
 
@@ -420,6 +439,8 @@ void MainWindow::attachPanels()
         context.ledger = &m_ledger;
         context.providers = &m_providers;
         context.runtime = m_runtime.get();
+        context.health = m_health.get();
+        context.catalog = &m_catalog;
         m_thunderhead = std::make_unique<core::Thunderhead>(context);
         m_thunderhead->setModel(thunderheadModel());
         if (!m_thunderhead->mcpServer()->isRunning())

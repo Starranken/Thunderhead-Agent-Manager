@@ -179,9 +179,16 @@ QString ThunderheadSession::takeTurnText()
     return parts.join(QStringLiteral("\n\n"));
 }
 
+void ThunderheadSession::setHeld(bool held)
+{
+    m_held = held;
+    if (!held && m_active && hasPendingTurn())
+        scheduleTurn(0);
+}
+
 void ThunderheadSession::sendTurn()
 {
-    if (m_busy || !m_active || !hasPendingTurn())
+    if (m_held || m_busy || !m_active || !hasPendingTurn())
         return;
     if (!ensureStarted()) {
         // The reason is in the chat; what you wrote stays there too.

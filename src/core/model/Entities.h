@@ -133,6 +133,10 @@ struct Task {
     QString assigneeId; // agent id; empty = unassigned
     TaskStatus status = TaskStatus::Backlog;
     QString resultSummary; // filled in when the task finishes
+    // Tasks that must be done first (any room). With startWhenReady, the app
+    // starts this one by itself as soon as they are done (a chain).
+    QStringList dependsOn;
+    bool startWhenReady = false;
     QDateTime createdAt; // UTC
     QDateTime updatedAt; // UTC
 

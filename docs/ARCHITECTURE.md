@@ -147,13 +147,13 @@ history, not any project folder.
 
 | Tool | What it does | Needs your approval |
 |---|---|---|
-| `list_workspace` | Rooms, agents, hallways, boards, providers, recent hallway events | — |
+| `list_workspace` | Rooms, agents (with their track records), roles, hallways, boards (with chains), providers (status, budget), recent hallway events | — |
 | `read_project_memory` / `update_project_memory` | Read or replace a project's summary (8 KB cap) | — |
-| `create_task` / `update_task` | Edit a project board | — |
-| `assign_task` | Give a task to an agent and start it (the agent walks to the room if needed) | — |
+| `create_task` / `update_task` | Edit a project board; `after` makes a chain, `start` starts it (or queues it) | — |
+| `assign_task` | Give a task to an agent and start it after checking its model server (the agent walks to the room if needed); queued if it waits for other tasks or the agent is busy | — |
 | `stop_agent` | Stop an agent's current task | — |
 | `move_agent` | Send an idle agent down the hallways to another room | — |
-| `create_agent` | Add an agent to a team with a role, provider and model | If it is given commands or git actions beyond reading |
+| `create_agent` | Add an agent to a team with a role, provider and model | If it is given commands, git actions beyond reading, or a daily spending limit |
 | `set_agent_permissions` | Set an agent's permission profile | If it widens access |
 | `create_team` | Create a new room/project, its hallway and memory | **Always** |
 | `update_project` | Rename a project or change its goal | — |
@@ -162,11 +162,14 @@ history, not any project folder.
 | `veto_message` | Block a message between teams before anyone reads it | — |
 | `request_approval` | Ask you for permission for a real-world action | (it *is* the request) |
 | `report_to_user` | Post a status update in the chat | — |
+| `list_models` | Models per provider: server status, price, tier, context, tool support, notes, its own ratings, track records, budgets | — |
+| `rate_model` | Record its judgment of a model (tier, strengths) | — |
+| `check_providers` | Check now whether model servers answer and have the agents' models | — |
+| `create_role` / `update_role` | Define kinds of agent: instructions and tools | — |
 
 Agents on Claude Code get three tools on the same server: `approve` (their permission prompt
-tool, section 8), `send_message`, and `ask_thunderhead`. Agents on local models get
-`send_message` and `ask_thunderhead` as ordinary tools. In v1, agents on pay-per-use API keys are
-not offered (they arrive with those providers after v1).
+tool, section 8), `send_message`, and `ask_thunderhead`. Agents on local models and paid APIs
+get `send_message` and `ask_thunderhead` as ordinary tools.
 
 ### 5.3 What wakes the Thunderhead
 
@@ -174,7 +177,8 @@ To avoid using up subscription limits, the Thunderhead is **driven by events, ne
 receives a new turn only when:
 
 - you send a chat message,
-- a task finishes, fails, or becomes blocked,
+- a task fails or becomes blocked, a chained task cannot start, or a task finishes with no chained
+  task starting after it (steps in the middle of a chain do not wake it),
 - an agent asks it for help or hits a permission wall,
 - an approval request it raised is answered, or
 - it is given a notable hallway event (see 7.2).
@@ -182,7 +186,39 @@ receives a new turn only when:
 Events that arrive close together are **batched** into one turn (debounced over three seconds),
 and one turn finishes before the next begins. Events never start the process on their own: until
 you write to it in this session, they are kept for its next turn. Pausing all agents stops it too;
-it picks up the conversation when you next write.
+it picks up the conversation when you next write. Before its first turn in a session, the local
+model servers are checked and the result opens that turn.
+
+### 5.5 Model routing (M5.5)
+
+The Thunderhead's reasoning is the scarce resource, so it orchestrates and the work goes to the
+smallest model that can do it.
+
+- **Its charter** says so: call `list_models`, give each task the smallest capable model, split
+  work into small well-specified tasks, move up a tier only when a task comes back blocked or
+  failed, and record what it learns with `rate_model`.
+- **The model catalog** (`ModelCatalog`, `<app data>/models.json`): per provider and model, a
+  tier, prices per million tokens, context size, tool support, your notes and its assessment.
+  Providers fill in what they report (model lists; Ollama's size, quantization, context and tool
+  support through `/api/show`). Prices are yours alone (Settings → Models): they drive the
+  spending checks, so the Thunderhead cannot change them. Models listed as unable to call tools
+  are refused for agents.
+- **Track records**: every run is recorded in the workspace ledger (`runs` table: agent,
+  provider, model, role, outcome, turns, tokens, cost, time) and summarised per model and per
+  agent in `list_models` and `list_workspace`.
+- **Chains** (`TaskScheduler`): a task has `dependsOn` and `startWhenReady`. The app starts it as
+  soon as everything it depends on is done and its agent is free, so write → test → review runs
+  without waking the Thunderhead between steps. Cycles and unknown tasks are refused; removing a
+  task frees what waited for it. A chained task that cannot start is blocked with the reason, and
+  the Thunderhead is woken.
+- **Model servers checked before use** (`ProviderHealth`): before a task starts on an
+  OpenAI-compatible provider, the app asks the server for its models (cached for a minute). A
+  local server that is down, still loading (no answer in 10 s, or 503), or lacks the agent's
+  model stops the start with a clear reason; a paid service only when it cannot be reached or
+  refuses the key. `check_providers` re-checks on demand.
+- **Custom roles**: `create_role` / `update_role` give it new kinds of agent (instructions plus a
+  subset of read_file, list_dir, write_file, run_command, git). A role's tools are what it can
+  try; its permissions still decide what it may do without asking.
 
 ### 5.4 Implementation (M5)
 
@@ -319,6 +355,16 @@ still to be confirmed.
   - agents: Stop Working;
   - Settings → Providers: Test Connection.
 
+**Agents on API keys (M5.5).** Any OpenAI-compatible service with a key works: presets cover
+Google Gemini, Mistral, NVIDIA NIM, Hyperbolic, AIML API and Z.ai (their addresses are prefilled
+and can be edited; check each with Test Connection). The key is read from the OS keychain when a
+request first needs it (kept in memory for ten minutes, never written anywhere) and sent as a
+bearer token. Before each paid call, its likely cost (the conversation so far plus a typical
+reply, priced from the catalog) is checked against the agent's daily limit and the provider's
+daily budget; beyond either, you are asked. After each call, the reported tokens (estimated if the
+server does not report them) are priced and recorded. A paid model without a price asks you once
+per run, because its spending cannot be counted.
+
 ## 7. Hallways and the message bus
 
 ### 7.1 Traffic
@@ -390,7 +436,7 @@ and off by default.
 | **Commands** | Allowlist per profile. Since a shell command can do anything, commands not on the list **always need approval**; v1 does not claim to sandbox them. |
 | **Network** | Model-API agents have no network tool in v1. CLI agents follow their CLI's settings plus the approval hook. |
 | **Real-world actions** | Spending money, `git push` or any remote write, sending messages/email, deleting outside a project, creating a team → `ApprovalQueue`. |
-| **Spending** | A daily limit per agent (local midnight to midnight; $0 by default, so any paid call asks first); a global pause button stops every agent. |
+| **Spending** | A daily budget per paid provider (set by you; $0 by default) and a daily limit per agent (granted by you; $0 by default), both local midnight to midnight. A paid call beyond either asks you; a paid model without a price asks once per run. Prices are yours alone. A global pause button stops every agent. |
 | **Local server** | Bound to localhost, random port, a token per process (held in a private temporary file, deleted when the process ends), Host and Origin checked. |
 | **The Thunderhead** | Runs with no built-in file, command or web tools (`dontAsk`, only its management tools allowed); everything it changes goes through those tools and their checks. |
 | **Untrusted content** | Text from files, web pages, and other agents is treated as data. The charter tells the Thunderhead never to widen permissions because content asks it to; the enforcer blocks it either way. |
@@ -440,10 +486,11 @@ troubleshooting.
 
 ```
 <app data>/                        (QStandardPaths::AppDataLocation)
-├── providers.json                 provider list (no secrets; keys are in the OS store)
+├── providers.json                 provider list and budgets (no secrets; keys are in the OS store)
+├── models.json                    the model catalog: tiers, prices, notes, ratings
 └── workspaces/<name>/
     ├── workspace.json             rooms, hallways, agents, roles, layout
-    ├── ledger.sqlite              spending ledger + capped event log
+    ├── ledger.sqlite              spending ledger and run records (track records)
     ├── projects/<project-id>/
     │   ├── memory.md
     │   └── board.json
@@ -485,8 +532,9 @@ Details (implemented in M1, `src/core/persistence/WorkspaceStore`):
 | `ThunderheadChat` | dock | Chat with the Thunderhead: your messages, its answers (Markdown), its tool calls and the events it was told about, with its approval requests as inline cards; Stop and New Conversation; Enter sends |
 | `ApprovalPanel` | dock | A card per pending request (Approve, Always Allow where possible, Deny) and recent decisions; the taskbar entry flashes on a new request |
 | `SpendingView` | dock | Total for a period, split by billing (API dollars, subscription and local usage), with tables per provider, project and agent |
-| `ProviderSettingsDialog` | dialog (Settings → Providers) | Add, edit and remove providers; save or remove API keys in the OS store |
+| `ProviderSettingsDialog` | dialog (Settings → Providers) | Add (from presets), edit and remove providers; daily budgets; save or remove API keys in the OS store; Test Connection with the saved key |
 | Thunderhead Model | dialog (Settings → Thunderhead Model) | The Claude model the Thunderhead runs on (`opus` by default) |
+| `ModelsDialog` | dialog (Settings → Models) | Every known model: tier, prices, context, tool support, notes, details from the provider, the Thunderhead's ratings and track records; Refresh asks the providers |
 | Pause All Agents | toolbar action (Ctrl+Shift+P) | Denies every action until resumed; a red banner over the world and in the status bar |
 
 **Editing the world.** Right-click empty space to create a project room (it is connected to the

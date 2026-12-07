@@ -43,6 +43,37 @@ struct UsageTotals {
     double costUsd = 0.0;
 };
 
+// One agent's run on one task, start to finish: how a model did.
+struct RunRecord {
+    QDateTime at; // UTC, when it ended; defaults to now
+    QString agentId;
+    QString providerId;
+    QString model;
+    QString roleId;
+    QString roomId;
+    QString taskId;
+    QString outcome; // "completed", "blocked", "failed" or "stopped"
+    int turns = 0;
+    qint64 inputTokens = 0;
+    qint64 outputTokens = 0;
+    double costUsd = 0.0;
+    int seconds = 0;
+};
+
+// How runs went, grouped by model (or by agent).
+struct RunStats {
+    QString providerId; // by model: the provider; by agent: empty
+    QString key; // the model, or the agent id
+    int runs = 0;
+    int completed = 0;
+    int blocked = 0;
+    int failed = 0;
+    int stopped = 0;
+    double costUsd = 0.0;
+    qint64 turns = 0;
+    qint64 seconds = 0;
+};
+
 // The central record of usage and spending for one workspace, in SQLite
 // (<workspace>/ledger.sqlite). Costs are stored as whole micro-dollars so
 // totals add up exactly.
@@ -71,6 +102,14 @@ public:
 
     // Money an agent has spent since local midnight (used for daily limits).
     double spentTodayUsd(const QString& agentId) const;
+    // Money spent through a provider since local midnight (its daily budget).
+    double spentTodayByProviderUsd(const QString& providerId) const;
+
+    // Runs: what each model and agent achieved, for choosing who does what.
+    bool recordRun(const RunRecord& run, QString* error = nullptr);
+    QList<RunStats> runStatsByModel() const;
+    QList<RunStats> runStatsByAgent() const;
+    QList<RunRecord> recentRuns(int limit = 50) const; // newest first
     static QDateTime startOfTodayUtc();
 
 signals:

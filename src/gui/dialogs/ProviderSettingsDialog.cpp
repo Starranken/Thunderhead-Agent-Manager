@@ -1,12 +1,14 @@
 #include "gui/dialogs/ProviderSettingsDialog.h"
 
 #include "core/providers/OpenAICompatibleProvider.h"
+#include "core/providers/ProviderHealth.h"
 #include "core/runtime/ClaudeCodeRun.h"
 #include "core/secrets/SecretStore.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -68,9 +70,9 @@ ProviderSettingsDialog::ProviderSettingsDialog(core::ProviderRegistry* registry,
                                     "system's credential store, never in files."),
         this));
 
-    m_table = new QTableWidget(0, 7, this);
+    m_table = new QTableWidget(0, 8, this);
     m_table->setHorizontalHeaderLabels({ tr("Name"), tr("Type"), tr("Billing"), tr("Address"),
-        tr("Default model"), tr("At once"), tr("API key") });
+        tr("Default model"), tr("At once"), tr("API key"), tr("Daily budget") });
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     m_table->verticalHeader()->hide();
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -143,7 +145,9 @@ void ProviderSettingsDialog::refresh()
                 core::displayName(p.kind), core::displayName(p.billing),
                 p.kind == ProviderKind::ClaudeCode ? tr("(CLI)") : p.baseUrl,
                 p.defaultModel.isEmpty() ? tr("(provider default)") : p.defaultModel,
-                QString::number(p.maxConcurrent), key };
+                QString::number(p.maxConcurrent), key,
+                p.needsApiKey() ? QStringLiteral("$%1").arg(p.dailyBudgetUsd, 0, 'f', 2)
+                                : tr("free") };
             for (int c = 0; c < cells.size(); ++c)
                 m_table->setItem(r, c, new QTableWidgetItem(cells.at(c)));
             m_table->item(r, 0)->setData(Qt::UserRole, p.id);
@@ -238,14 +242,18 @@ QString ProviderSettingsDialog::testConnection(const QString& providerId, bool* 
         return tr("Testing %1 providers arrives with their support after v1.")
             .arg(core::displayName(p->kind));
 
+    // With the saved key, read from the keychain just for this check.
     core::OpenAICompatibleProvider probe(*p);
+    probe.setKeyLoader(core::ProviderHealth::keyLoaderFrom(m_secrets, p->secretKey()));
     QEventLoop loop;
     QStringList models;
     QString error;
     bool answered = false;
-    probe.listModels([&](const QStringList& m, const QString& e) {
-        models = m;
-        error = e;
+    bool keyProblem = false;
+    probe.fetchModels(15000, [&](const core::OpenAICompatibleProvider::ModelsReply& r) {
+        models = r.models;
+        error = r.error;
+        keyProblem = r.keyMissing || r.httpStatus == 401 || r.httpStatus == 403;
         answered = true;
         loop.quit();
     });
@@ -254,6 +262,8 @@ QString ProviderSettingsDialog::testConnection(const QString& providerId, bool* 
         loop.exec();
     if (!answered)
         return tr("%1 did not answer within 15 seconds. Is it running?").arg(p->displayName);
+    if (keyProblem)
+        return tr("%1\n\nCheck the API key (Set API Key).").arg(error);
     if (!error.isEmpty())
         return tr("%1\n\nIs the server running at %2?").arg(error, p->baseUrl);
     *ok = true;
@@ -316,6 +326,18 @@ bool ProviderSettingsDialog::editForm(ProviderConfig& config, bool isNew)
     form.setWindowTitle(isNew ? tr("Add Provider") : tr("Edit Provider"));
     auto* layout = new QFormLayout(&form);
 
+    // Ready-made settings for known services.
+    QComboBox* preset = nullptr;
+    const QList<ProviderConfig> presets = core::ProviderRegistry::presets();
+    if (isNew) {
+        preset = new QComboBox(&form);
+        preset->setObjectName(QStringLiteral("provider.preset"));
+        preset->addItem(tr("Custom"), QString());
+        for (const ProviderConfig& p : presets)
+            preset->addItem(p.displayName, p.id);
+        layout->addRow(tr("Preset:"), preset);
+    }
+
     auto* id = new QLineEdit(config.id, &form);
     id->setEnabled(isNew); // agents refer to the id
     auto* name = new QLineEdit(config.displayName, &form);
@@ -339,6 +361,36 @@ bool ProviderSettingsDialog::editForm(ProviderConfig& config, bool isNew)
     concurrent->setValue(config.maxConcurrent);
     auto* enabled = new QCheckBox(tr("Agents may use this provider"), &form);
     enabled->setChecked(config.enabled);
+    auto* budget = new QDoubleSpinBox(&form);
+    budget->setObjectName(QStringLiteral("provider.budget"));
+    budget->setRange(0.0, 100000.0);
+    budget->setDecimals(2);
+    budget->setPrefix(QStringLiteral("$"));
+    budget->setValue(config.dailyBudgetUsd);
+    budget->setToolTip(tr("What agents may spend through this provider per day without asking "
+                          "you. $0: every paid call asks."));
+    auto syncBudget = [billing, budget] {
+        budget->setEnabled(
+            static_cast<BillingKind>(billing->currentData().toInt()) == BillingKind::ApiKey);
+    };
+    syncBudget();
+    connect(billing, &QComboBox::currentIndexChanged, &form, syncBudget);
+    if (preset) {
+        connect(preset, &QComboBox::currentIndexChanged, &form, [=](int index) {
+            const QString chosen = preset->itemData(index).toString();
+            for (const ProviderConfig& p : presets) {
+                if (p.id != chosen)
+                    continue;
+                id->setText(p.id);
+                name->setText(p.displayName);
+                kind->setCurrentIndex(kind->findData(static_cast<int>(p.kind)));
+                billing->setCurrentIndex(billing->findData(static_cast<int>(p.billing)));
+                url->setText(p.baseUrl);
+                model->setText(p.defaultModel);
+                concurrent->setValue(p.maxConcurrent);
+            }
+        });
+    }
 
     layout->addRow(tr("Id:"), id);
     layout->addRow(tr("Name:"), name);
@@ -347,6 +399,7 @@ bool ProviderSettingsDialog::editForm(ProviderConfig& config, bool isNew)
     layout->addRow(tr("Address:"), url);
     layout->addRow(tr("Default model:"), model);
     layout->addRow(tr("Requests at once:"), concurrent);
+    layout->addRow(tr("Daily budget:"), budget);
     layout->addRow(enabled);
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &form);
     layout->addRow(box);
@@ -361,6 +414,7 @@ bool ProviderSettingsDialog::editForm(ProviderConfig& config, bool isNew)
         candidate.defaultModel = model->text().trimmed();
         candidate.maxConcurrent = concurrent->value();
         candidate.enabled = enabled->isChecked();
+        candidate.dailyBudgetUsd = candidate.billing == BillingKind::ApiKey ? budget->value() : 0.0;
         if (const QString problem = m_registry->validate(candidate, isNew); !problem.isEmpty()) {
             QMessageBox::warning(&form, form.windowTitle(), problem);
             return;

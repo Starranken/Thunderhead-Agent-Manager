@@ -239,7 +239,7 @@ private slots:
         room.location.path = f.project;
         QVERIFY(f.ws->updateRoom(room));
 
-        // Pay-per-use providers are not run yet.
+        // A pay-per-use provider needs its key saved first.
         ProviderConfig paid;
         paid.id = QStringLiteral("openai");
         paid.displayName = QStringLiteral("OpenAI");
@@ -251,7 +251,7 @@ private slots:
         ada.provider = { QStringLiteral("openai"), QStringLiteral("gpt") };
         QVERIFY(f.ws->updateAgent(ada));
         QVERIFY(!f.manager->startTask(kWriteTask, &error));
-        QVERIFY(error.contains(QStringLiteral("after v1")));
+        QVERIFY2(error.contains(QStringLiteral("No API key is saved")), qPrintable(error));
 
         // Unknown provider.
         ada.provider = { QStringLiteral("nope"), QString() };

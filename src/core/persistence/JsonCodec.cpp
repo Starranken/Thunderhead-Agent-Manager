@@ -229,7 +229,7 @@ QJsonObject toJson(const Agent& a)
 
 QJsonObject toJson(const Task& t)
 {
-    return {
+    QJsonObject o {
         { QStringLiteral("id"), t.id },
         { QStringLiteral("title"), t.title },
         { QStringLiteral("description"), t.description },
@@ -239,6 +239,11 @@ QJsonObject toJson(const Task& t)
         { QStringLiteral("createdAt"), timestamp(t.createdAt) },
         { QStringLiteral("updatedAt"), timestamp(t.updatedAt) },
     };
+    if (!t.dependsOn.isEmpty())
+        o.insert(QStringLiteral("dependsOn"), toArray(t.dependsOn));
+    if (t.startWhenReady)
+        o.insert(QStringLiteral("startWhenReady"), true);
+    return o;
 }
 
 // ------------------------------------------------------------------ Readers
@@ -330,6 +335,8 @@ bool fromJson(const QJsonObject& obj, const QString& where, Task* out, QStringLi
     t.assigneeId = in.string("assigneeId");
     t.status = in.enumValue("status", TaskStatus::Backlog, true);
     t.resultSummary = in.string("resultSummary");
+    t.dependsOn = in.stringList("dependsOn");
+    t.startWhenReady = obj.value(QStringLiteral("startWhenReady")).toBool(false);
     t.createdAt = in.dateTime("createdAt");
     t.updatedAt = in.dateTime("updatedAt");
     if (!in.ok())

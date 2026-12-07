@@ -8,6 +8,7 @@
 #include <QUrl>
 
 #include <map>
+#include <utility>
 
 namespace thunderhead::core {
 
@@ -54,6 +55,20 @@ public:
 
 protected:
     void startRequest() override
+    {
+        // The API key first (from the keychain, if not in memory yet).
+        QPointer<OpenAIChatCall> self(this);
+        m_provider->withKey([self](const QString& error) {
+            if (!self || self->isDone() || self->m_aborting)
+                return;
+            if (!error.isEmpty())
+                self->failWith(error);
+            else
+                self->send();
+        });
+    }
+
+    void send()
     {
         const QJsonObject body
             = OpenAICompatibleProvider::requestBody(m_request, m_provider->config().defaultModel);
@@ -225,6 +240,53 @@ OpenAICompatibleProvider::OpenAICompatibleProvider(const ProviderConfig& config,
 {
 }
 
+void OpenAICompatibleProvider::setApiKey(const QString& key)
+{
+    m_apiKey = key;
+    m_keyLoadedAt = QDateTime::currentDateTimeUtc();
+}
+
+void OpenAICompatibleProvider::withKey(std::function<void(const QString& error)> then)
+{
+    const ProviderConfig& c = config();
+    if (!c.hasStoredKey) {
+        if (c.needsApiKey() && m_apiKey.isEmpty()) {
+            then(tr("No API key is saved for %1. Add one in Settings → Providers → Set API Key.")
+                     .arg(c.displayName));
+            return;
+        }
+        then({});
+        return;
+    }
+    const bool fresh = m_keyLoadedAt.isValid()
+        && m_keyLoadedAt.msecsTo(QDateTime::currentDateTimeUtc()) < kKeyCacheMs;
+    if (fresh || !m_keyLoader) {
+        then(!fresh && m_apiKey.isEmpty() && c.needsApiKey()
+                ? tr("The API key for %1 could not be read.").arg(c.displayName)
+                : QString());
+        return;
+    }
+    m_keyWaiters << std::move(then);
+    if (m_keyLoading)
+        return;
+    m_keyLoading = true;
+    QPointer<OpenAICompatibleProvider> self(this);
+    m_keyLoader([self](bool ok, const QString& key, const QString& error) {
+        if (!self)
+            return;
+        self->m_keyLoading = false;
+        if (ok)
+            self->setApiKey(key);
+        const QString problem = ok
+            ? QString()
+            : tr("The API key for %1 could not be read from the system keychain: %2")
+                  .arg(self->config().displayName, error);
+        const auto waiters = std::exchange(self->m_keyWaiters, {});
+        for (const auto& w : waiters)
+            w(problem);
+    });
+}
+
 QNetworkRequest OpenAICompatibleProvider::makeRequest(const QString& path) const
 {
     QString base = config().baseUrl;
@@ -296,29 +358,55 @@ ChatCall* OpenAICompatibleProvider::createCall(const ChatRequest& request)
     return new OpenAIChatCall(this, request);
 }
 
-void OpenAICompatibleProvider::listModels(ModelsCallback done)
+void OpenAICompatibleProvider::fetchModels(
+    int timeoutMs, std::function<void(const ModelsReply& reply)> done)
 {
-    QNetworkReply* reply = m_network.get(makeRequest(QStringLiteral("models")));
-    connect(reply, &QNetworkReply::finished, this, [reply, done, this] {
-        reply->deleteLater();
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
-            done({},
-                status == 0
-                    ? tr("Cannot reach %1: %2").arg(config().displayName, reply->errorString())
-                    : tr("%1 answered %2").arg(config().displayName).arg(status));
+    QPointer<OpenAICompatibleProvider> self(this);
+    withKey([self, timeoutMs, done](const QString& keyError) {
+        if (!self)
+            return;
+        if (!keyError.isEmpty()) {
+            ModelsReply r;
+            r.error = keyError;
+            r.keyMissing = true;
+            done(r);
             return;
         }
-        QStringList models;
-        const QJsonArray data = QJsonDocument::fromJson(reply->readAll())
-                                    .object()
-                                    .value(QStringLiteral("data"))
-                                    .toArray();
-        for (const QJsonValue& v : data)
-            models << v.toObject().value(QStringLiteral("id")).toString();
-        models.removeAll(QString());
-        done(models, {});
+        QNetworkRequest request = self->makeRequest(QStringLiteral("models"));
+        request.setTransferTimeout(timeoutMs);
+        QNetworkReply* reply = self->m_network.get(request);
+        connect(reply, &QNetworkReply::finished, self, [reply, done, self] {
+            reply->deleteLater();
+            ModelsReply r;
+            r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            r.networkError = reply->error();
+            const QByteArray body = reply->readAll();
+            if (r.httpStatus == 0 && r.networkError != QNetworkReply::NoError) {
+                r.error = tr("Cannot reach %1: %2")
+                              .arg(self->config().displayName, reply->errorString());
+            } else if (r.httpStatus < 200 || r.httpStatus >= 300) {
+                const QString detail = errorFromBody(body);
+                r.error = tr("%1 answered %2%3")
+                              .arg(self->config().displayName)
+                              .arg(r.httpStatus)
+                              .arg(detail.isEmpty() ? QString() : QStringLiteral(": ") + detail);
+            } else {
+                const QJsonArray data = QJsonDocument::fromJson(body)
+                                            .object()
+                                            .value(QStringLiteral("data"))
+                                            .toArray();
+                for (const QJsonValue& v : data)
+                    r.models << v.toObject().value(QStringLiteral("id")).toString();
+                r.models.removeAll(QString());
+            }
+            done(r);
+        });
     });
+}
+
+void OpenAICompatibleProvider::listModels(ModelsCallback done)
+{
+    fetchModels(kIdleTimeoutMs, [done](const ModelsReply& r) { done(r.models, r.error); });
 }
 
 } // namespace thunderhead::core

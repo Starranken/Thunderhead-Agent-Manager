@@ -88,7 +88,7 @@ permission prompts routed to the Approvals panel. Tested end to end with a stand
 Code that calls the real MCP server. To check on the target machine: the Thunderhead on your
 subscription, and a Claude Code agent's permission prompt.
 
-### M5.5 — Model routing (next)
+### M5.5 — Model routing (done)
 The Thunderhead orchestrates; the work goes to the smallest model that can do it.
 
 - Agents on API keys: keys loaded from the OS store into their providers, a daily budget per
@@ -117,6 +117,15 @@ The Thunderhead orchestrates; the work goes to the smallest model that can do it
 **Done when:** the Thunderhead picks models from the catalog and their track record, most tasks
 run on small or cheap models, paid usage stays within the budgets you set, and no task starts on
 a local model that cannot be reached.
+
+Delivered: agents on API keys (keys read from the keychain, per-call budget checks, costs priced
+from the catalog), presets for Gemini, Mistral, NVIDIA NIM, Hyperbolic, AIML API and Z.ai,
+Settings → Models, run records and track records, `list_models`, `rate_model`,
+`check_providers`, `create_role`/`update_role`, chains that run without waking the Thunderhead,
+model-server checks before every start and before its first turn, and the new charter. Puter is
+not included: it is mainly a browser SDK, and an HTTP API for desktop apps could not be confirmed
+(the provider documentation could not be reached from the build environment either; the
+presets' addresses are worth a Test Connection).
 
 ### M6 — Example project and polish
 - Built-in example: "write and test a small Python script in a local folder".

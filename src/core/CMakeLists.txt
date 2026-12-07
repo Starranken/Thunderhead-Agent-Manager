@@ -31,6 +31,10 @@ add_library(thunderhead_core STATIC
     providers/ChatTypes.h
     providers/OpenAICompatibleProvider.h
     providers/OpenAICompatibleProvider.cpp
+    providers/ModelCatalog.h
+    providers/ModelCatalog.cpp
+    providers/ProviderHealth.h
+    providers/ProviderHealth.cpp
     providers/ProviderRegistry.h
     providers/ProviderRegistry.cpp
     runtime/ActivityMonitor.h
@@ -58,6 +62,8 @@ add_library(thunderhead_core STATIC
     thunderhead/ManagementTools.cpp
     thunderhead/PermissionBridge.h
     thunderhead/PermissionBridge.cpp
+    thunderhead/TaskScheduler.h
+    thunderhead/TaskScheduler.cpp
     thunderhead/Thunderhead.h
     thunderhead/Thunderhead.cpp
     thunderhead/ThunderheadSession.h

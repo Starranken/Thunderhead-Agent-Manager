@@ -12,6 +12,7 @@ class ChatLog;
 class McpServer;
 class MessageBus;
 class ProviderRegistry;
+class TaskScheduler;
 class ThunderheadSession;
 struct HallwayEvent;
 
@@ -19,8 +20,11 @@ struct HallwayEvent;
 // local MCP server with its management tools, the message bus, and the
 // wiring that keeps it informed:
 //
-//  - a task that finishes, fails or is blocked wakes it (and a finished
-//    task's summary goes into the project's memory);
+//  - a task that fails or is blocked wakes it, and so does one that finishes
+//    unless a chained task starts after it (then it hears at the end of the
+//    chain); a finished task's summary goes into the project's memory;
+//  - before its first turn in a session, the local model servers are checked
+//    and the result is part of that turn;
 //  - an agent's message to the Thunderhead's room wakes it;
 //  - messages between teams reach it as a digest with its next turn;
 //  - a project memory getting close to its cap asks it to condense.
@@ -41,6 +45,7 @@ public:
     McpServer* mcpServer() const { return m_mcp; }
     MessageBus* bus() const { return m_bus; }
     ManagementTools* tools() const { return m_tools; }
+    TaskScheduler* scheduler() const { return m_scheduler; }
     ThunderheadSession* session() const { return m_session; }
     ChatLog* chat() const;
 
@@ -59,11 +64,16 @@ private:
         const QString& agentId, const QString& taskId, RunOutcome outcome, const QString& summary);
     void onMessage(const HallwayEvent& event);
     void recordInMemory(const QString& roomId, const QString& entry);
+    // Before the first turn of a session: are the local model servers the
+    // agents use up, and do they have the agents' models?
+    void checkModelServers(std::function<void()> then);
 
     ThunderheadContext m_ctx;
     McpServer* m_mcp = nullptr;
     MessageBus* m_bus = nullptr;
     ManagementTools* m_tools = nullptr;
+    TaskScheduler* m_scheduler = nullptr;
+    bool m_serversChecked = false; // this session
     ThunderheadSession* m_session = nullptr;
     QString m_model = QString::fromLatin1(kDefaultModel);
     QString m_token; // the running session's

@@ -3,13 +3,17 @@
 #include "core/bus/MessageBus.h"
 #include "core/mcp/McpServer.h"
 #include "core/model/Workspace.h"
+#include "core/providers/ModelCatalog.h"
 #include "core/providers/OpenAICompatibleProvider.h"
+#include "core/providers/ProviderHealth.h"
 #include "core/providers/ProviderRegistry.h"
 #include "core/runtime/ActivityMonitor.h"
 #include "core/runtime/AgentRun.h"
 #include "core/runtime/ClaudeCodeRun.h"
 #include "core/safety/ApprovalQueue.h"
 #include "core/safety/PermissionEnforcer.h"
+#include "core/secrets/SecretStore.h"
+#include "core/spending/SpendLedger.h"
 #include "core/tools/ToolRuntime.h"
 
 #include <QDir>
@@ -84,6 +88,8 @@ ChatProvider* RuntimeManager::chatProviderFor(const ProviderConfig& config)
         return provider;
     }
     provider = m_factory(config, this);
+    if (auto* compatible = qobject_cast<OpenAICompatibleProvider*>(provider))
+        compatible->setKeyLoader(ProviderHealth::keyLoaderFrom(m_secrets, config.secretKey()));
     m_chatProviders.insert(config.id, provider);
     return provider;
 }
@@ -119,13 +125,19 @@ bool RuntimeManager::startTask(const QString& taskId, QString* error)
                 .arg(agent->name, agent->provider.providerId));
     if (!provider->enabled)
         return fail(error, tr("The provider %1 is turned off.").arg(provider->displayName));
-    if (provider->billing == BillingKind::ApiKey)
+    if (provider->billing == BillingKind::ApiKey
+        && provider->kind != ProviderKind::OpenAICompatible)
         return fail(error,
-            tr("Running agents on pay-per-use API keys arrives after v1. Use a local model "
-               "or Claude Code with your subscription."));
+            tr("Agents on %1 with an API key are not supported yet; use an OpenAI-compatible "
+               "provider.")
+                .arg(provider->displayName));
+    if (provider->billing == BillingKind::ApiKey && !provider->hasStoredKey)
+        return fail(error,
+            tr("No API key is saved for %1 (Settings → Providers → Set API Key).")
+                .arg(provider->displayName));
 
     RunSetup setup { &m_workspace, m_workspaceDir, m_monitor, m_ledger, agent->id, task->id, m_mcp,
-        {} };
+        {}, m_catalog, m_providers, m_approvals, m_safety };
     if (m_bus) {
         // Messages waiting in the room go to whoever starts work there next.
         for (const HallwayEvent& e : m_bus->takeInbox(task->roomId)) {
@@ -157,6 +169,7 @@ bool RuntimeManager::startTask(const QString& taskId, QString* error)
     m_workspace.updateTask(updated);
 
     m_runs.insert(agent->id, run);
+    m_startedAt.insert(agent->id, QDateTime::currentDateTimeUtc());
     connect(run, &TaskRun::ended, this, [this, run](RunOutcome outcome, const QString& summary) {
         onRunEnded(run, outcome, summary);
     });
@@ -172,6 +185,42 @@ void RuntimeManager::onRunEnded(TaskRun* run, RunOutcome outcome, const QString&
     if (m_runs.value(agentId) == run)
         m_runs.remove(agentId);
     run->deleteLater();
+    if (m_ledger) {
+        // How the model did, for choosing who does what next time.
+        const RunTotals& t = run->totals();
+        RunRecord record;
+        record.agentId = agentId;
+        record.providerId = t.providerId;
+        record.model = t.model;
+        if (const Agent* agent = m_workspace.agent(agentId))
+            record.roleId = agent->roleId;
+        if (const Task* task = m_workspace.task(taskId))
+            record.roomId = task->roomId;
+        record.taskId = taskId;
+        switch (outcome) {
+        case RunOutcome::Completed:
+            record.outcome = QStringLiteral("completed");
+            break;
+        case RunOutcome::Blocked:
+            record.outcome = QStringLiteral("blocked");
+            break;
+        case RunOutcome::Failed:
+            record.outcome = QStringLiteral("failed");
+            break;
+        case RunOutcome::Stopped:
+            record.outcome = QStringLiteral("stopped");
+            break;
+        }
+        record.turns = t.turns;
+        record.inputTokens = t.inputTokens;
+        record.outputTokens = t.outputTokens;
+        record.costUsd = t.costUsd;
+        const QDateTime started = m_startedAt.take(agentId);
+        record.seconds = started.isValid()
+            ? static_cast<int>(started.secsTo(QDateTime::currentDateTimeUtc()))
+            : 0;
+        m_ledger->recordRun(record);
+    }
     if (m_approvals)
         m_approvals->cancelAllFrom(agentId, tr("The agent's run ended."));
 
@@ -194,6 +243,21 @@ void RuntimeManager::onRunEnded(TaskRun* run, RunOutcome outcome, const QString&
         m_workspace.updateTask(updated);
     }
     emit runEnded(agentId, taskId, outcome, summary);
+}
+
+void RuntimeManager::setSecretStore(SecretStore* secrets)
+{
+    m_secrets = secrets;
+    for (ChatProvider* provider : std::as_const(m_chatProviders)) {
+        if (auto* compatible = qobject_cast<OpenAICompatibleProvider*>(provider))
+            compatible->setKeyLoader(
+                ProviderHealth::keyLoaderFrom(m_secrets, provider->config().secretKey()));
+    }
+}
+
+void RuntimeManager::setModelCatalog(const ModelCatalog* catalog)
+{
+    m_catalog = catalog;
 }
 
 void RuntimeManager::setMcpServer(McpServer* server)

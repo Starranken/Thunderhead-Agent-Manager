@@ -11,10 +11,12 @@ pixel-art world.
   you before any real-world action.
 - Secrets stay on your machine, in the operating system's credential store.
 
-**Status:** early development. M0–M5 are done: the skeleton, the data model and saving, the
+**Status:** early development. M0–M5.5 are done: the skeleton, the data model and saving, the
 pixel-art world, the safety core (permissions, approvals, spending, secure API keys), agents
-working on tasks with Ollama, PolyStrata and Claude Code, and the Thunderhead itself, which you
-talk to in its chat. M6 (the example project end to end, and a setup wizard) completes v1. See
+working on tasks with Ollama, PolyStrata, Claude Code and paid APIs on your keys, the
+Thunderhead itself, which you talk to in its chat, and model routing (it gives each task the
+smallest model that can do it, within budgets you set). M6 (the example project end to end, and
+a setup wizard) completes v1. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 **Talking to the Thunderhead.** It runs on [Claude Code](https://code.claude.com) with your own

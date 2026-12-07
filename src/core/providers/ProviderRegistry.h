@@ -32,6 +32,10 @@ struct ProviderConfig {
     // Whether an API key has been saved in the OS keychain. The key itself is
     // never stored here and never read back except to make requests.
     bool hasStoredKey = false;
+    // Paid usage per day (local time) through this provider that agents may
+    // spend without asking; 0 = every paid call asks. Set by you, never by
+    // the Thunderhead.
+    double dailyBudgetUsd = 0.0;
 
     bool needsApiKey() const { return billing == BillingKind::ApiKey; }
     // The keychain entry name for this provider's key.
@@ -50,6 +54,9 @@ public:
     // The starting list: Claude Code (subscription), Ollama and PolyStrata (local).
     static QList<ProviderConfig> defaults();
     static QString defaultPath(); // <app data>/providers.json
+    // Ready-made settings for services you may have keys for (Gemini, Mistral,
+    // ...): pick one in Settings → Providers → Add and save your key.
+    static QList<ProviderConfig> presets();
 
     // Loads from a file; a missing file gives the defaults.
     bool load(const QString& path, QString* error = nullptr);

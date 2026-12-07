@@ -2,9 +2,14 @@
 // main window, and the Providers dialog's connection test.
 
 #include "core/model/Workspace.h"
+#include "core/providers/ModelCatalog.h"
+#include "core/providers/ProviderHealth.h"
 #include "core/providers/ProviderRegistry.h"
 #include "core/runtime/RuntimeManager.h"
+#include "core/secrets/SecretStore.h"
+#include "core/spending/SpendLedger.h"
 #include "gui/dialogs/AgentDialog.h"
+#include "gui/dialogs/ModelsDialog.h"
 #include "gui/dialogs/ProviderSettingsDialog.h"
 #include "gui/MainWindow.h"
 #include "support/FakeChatServer.h"
@@ -19,6 +24,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTableWidget>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
@@ -122,6 +128,100 @@ private slots:
         message = dialog.testConnection(QStringLiteral("claude-code"), &ok);
         QVERIFY(!ok);
         QVERIFY(message.contains(QStringLiteral("not found")));
+    }
+
+    void connectionTestSendsTheSavedKey()
+    {
+        QTemporaryDir dir;
+        FakeChatServer server;
+        server.setModels({ QStringLiteral("cheap-1") });
+        core::ProviderRegistry registry;
+        core::ProviderConfig paid;
+        paid.id = QStringLiteral("cloud");
+        paid.displayName = QStringLiteral("Cloud");
+        paid.billing = core::BillingKind::ApiKey;
+        paid.baseUrl = server.baseUrl();
+        paid.hasStoredKey = true;
+        QVERIFY(registry.add(paid));
+        core::MemorySecretStore secrets;
+        secrets.writeSecret(
+            paid.secretKey(), QStringLiteral("sk-abc"), [](bool, const QString&) {});
+        gui::ProviderSettingsDialog dialog(
+            &registry, &secrets, QDir(dir.path()).filePath(QStringLiteral("p.json")));
+        bool ok = false;
+        QString message = dialog.testConnection(QStringLiteral("cloud"), &ok);
+        QVERIFY2(ok, qPrintable(message));
+        QCOMPARE(server.authorizations.last(), QByteArray("Bearer sk-abc"));
+
+        server.modelsStatus = 401;
+        message = dialog.testConnection(QStringLiteral("cloud"), &ok);
+        QVERIFY(!ok);
+        QVERIFY2(message.contains(QStringLiteral("Check the API key")), qPrintable(message));
+    }
+
+    void modelsDialogEditsTheCatalog()
+    {
+        core::ProviderRegistry registry;
+        core::ProviderConfig paid;
+        paid.id = QStringLiteral("cloud");
+        paid.displayName = QStringLiteral("Cloud");
+        paid.billing = core::BillingKind::ApiKey;
+        paid.baseUrl = QStringLiteral("https://api.example.invalid/v1");
+        QVERIFY(registry.add(paid));
+        core::ModelCatalog catalog;
+        catalog.mergeListed(QStringLiteral("cloud"), { QStringLiteral("cheap-1") });
+        catalog.mergeListed(QStringLiteral("ollama"), { QStringLiteral("qwen2.5-coder:7b") });
+        core::SpendLedger ledger;
+        QVERIFY(ledger.open(QStringLiteral(":memory:")));
+        core::RunRecord run;
+        run.providerId = QStringLiteral("cloud");
+        run.model = QStringLiteral("cheap-1");
+        run.outcome = QStringLiteral("completed");
+        QVERIFY(ledger.recordRun(run));
+
+        gui::ModelsDialog dialog(&catalog, &registry, nullptr, &ledger);
+        QTableWidget* table = dialog.table();
+        QCOMPARE(table->rowCount(), 2);
+        int cloudRow = -1;
+        for (int r = 0; r < table->rowCount(); ++r) {
+            if (table->item(r, gui::ModelsDialog::ModelColumn)->text() == QLatin1String("cheap-1"))
+                cloudRow = r;
+        }
+        QVERIFY(cloudRow >= 0);
+        QVERIFY(table->item(cloudRow, gui::ModelsDialog::RecordColumn)
+                    ->text()
+                    .contains(QStringLiteral("1 runs")));
+        // Local models are free and cannot be priced.
+        const int localRow = 1 - cloudRow;
+        QVERIFY(!(table->item(localRow, gui::ModelsDialog::InputPriceColumn)->flags()
+            & Qt::ItemIsEditable));
+
+        table->item(cloudRow, gui::ModelsDialog::InputPriceColumn)->setText(QStringLiteral("0.15"));
+        table->item(cloudRow, gui::ModelsDialog::OutputPriceColumn)
+            ->setText(QStringLiteral("$0.60"));
+        table->item(cloudRow, gui::ModelsDialog::NotesColumn)->setText(QStringLiteral("Fast"));
+        auto* tier
+            = qobject_cast<QComboBox*>(table->cellWidget(cloudRow, gui::ModelsDialog::TierColumn));
+        tier->setCurrentIndex(tier->findData(QStringLiteral("small")));
+        dialog.applyEdits();
+        const core::ModelInfo* m
+            = catalog.model(QStringLiteral("cloud"), QStringLiteral("cheap-1"));
+        QCOMPARE(m->inputPerMTokUsd, 0.15);
+        QCOMPARE(m->outputPerMTokUsd, 0.60);
+        QCOMPARE(m->notes, QStringLiteral("Fast"));
+        QCOMPARE(m->tier, QStringLiteral("small"));
+
+        // Clearing a price makes it unknown again; nonsense keeps the old one.
+        table->item(cloudRow, gui::ModelsDialog::InputPriceColumn)->setText(QString());
+        table->item(cloudRow, gui::ModelsDialog::OutputPriceColumn)
+            ->setText(QStringLiteral("cheap"));
+        dialog.applyEdits();
+        m = catalog.model(QStringLiteral("cloud"), QStringLiteral("cheap-1"));
+        QCOMPARE(m->inputPerMTokUsd, -1.0);
+        QCOMPARE(m->outputPerMTokUsd, 0.60);
+
+        dialog.addModel(QStringLiteral("cloud"), QStringLiteral("smart-1"));
+        QCOMPARE(table->rowCount(), 3);
     }
 
     void agentDialogEditsEverything()

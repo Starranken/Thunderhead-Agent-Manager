@@ -191,8 +191,13 @@ private slots:
         // What the Thunderhead was sent: your message, then the event.
         const QList<QJsonObject> turns = recordedTurns(record);
         QCOMPARE(turns.size(), 2);
-        QCOMPARE(turns.at(0).value(QStringLiteral("turn")).toString(),
-            QStringLiteral("Please write a small CLI that prints hi."));
+        // The first turn of a session opens with the local model servers' state.
+        const QString first = turns.at(0).value(QStringLiteral("turn")).toString();
+        QVERIFY2(first.startsWith(QStringLiteral("[Events since your last turn]\n- Local model "
+                                                 "servers checked: Ollama: up")),
+            qPrintable(first));
+        QVERIFY(first.endsWith(
+            QStringLiteral("[The user says]\nPlease write a small CLI that prints hi.")));
         QVERIFY(turns.at(1)
                     .value(QStringLiteral("turn"))
                     .toString()

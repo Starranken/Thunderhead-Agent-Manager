@@ -14,7 +14,7 @@ namespace thunderhead::core {
 
 namespace {
 
-constexpr int kSchemaVersion = 1;
+constexpr int kSchemaVersion = 2; // 2: runs table
 
 QString tr(const char* text)
 {
@@ -127,6 +127,23 @@ bool SpendLedger::open(const QString& path, QString* error)
                            " note TEXT NOT NULL DEFAULT '')"),
             QStringLiteral("CREATE INDEX IF NOT EXISTS usage_at ON usage(at)"),
             QStringLiteral("CREATE INDEX IF NOT EXISTS usage_agent_at ON usage(agent, at)"),
+            QStringLiteral("CREATE INDEX IF NOT EXISTS usage_provider_at ON usage(provider, at)"),
+            QStringLiteral("CREATE TABLE IF NOT EXISTS runs ("
+                           " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                           " at TEXT NOT NULL,"
+                           " agent TEXT NOT NULL DEFAULT '',"
+                           " provider TEXT NOT NULL DEFAULT '',"
+                           " model TEXT NOT NULL DEFAULT '',"
+                           " role TEXT NOT NULL DEFAULT '',"
+                           " room TEXT NOT NULL DEFAULT '',"
+                           " task TEXT NOT NULL DEFAULT '',"
+                           " outcome TEXT NOT NULL,"
+                           " turns INTEGER NOT NULL DEFAULT 0,"
+                           " input_tokens INTEGER NOT NULL DEFAULT 0,"
+                           " output_tokens INTEGER NOT NULL DEFAULT 0,"
+                           " cost_micros INTEGER NOT NULL DEFAULT 0,"
+                           " seconds INTEGER NOT NULL DEFAULT 0)"),
+            QStringLiteral("CREATE INDEX IF NOT EXISTS runs_model ON runs(provider, model)"),
         };
         for (const QString& sql : setup) {
             if (!q.exec(sql) && !sql.startsWith(QLatin1String("PRAGMA"))) {
@@ -333,6 +350,133 @@ double SpendLedger::spentTodayUsd(const QString& agentId) const
     if (q.exec() && q.next())
         return fromMicros(q.value(0).toLongLong());
     return 0.0;
+}
+
+double SpendLedger::spentTodayByProviderUsd(const QString& providerId) const
+{
+    if (!isOpen())
+        return 0.0;
+    QSqlQuery q(QSqlDatabase::database(m_connectionName));
+    q.prepare(QStringLiteral(
+        "SELECT COALESCE(SUM(cost_micros),0) FROM usage WHERE provider = ? AND at >= ?"));
+    q.addBindValue(text(providerId));
+    q.addBindValue(timestamp(startOfTodayUtc()));
+    if (q.exec() && q.next())
+        return fromMicros(q.value(0).toLongLong());
+    return 0.0;
+}
+
+bool SpendLedger::recordRun(const RunRecord& input, QString* error)
+{
+    if (!isOpen()) {
+        if (error)
+            *error = tr("The spending ledger is not open.");
+        return false;
+    }
+    RunRecord run = input;
+    if (!run.at.isValid())
+        run.at = QDateTime::currentDateTimeUtc();
+    QSqlQuery q(QSqlDatabase::database(m_connectionName));
+    q.prepare(QStringLiteral(
+        "INSERT INTO runs (at, agent, provider, model, role, room, task, outcome, turns,"
+        " input_tokens, output_tokens, cost_micros, seconds)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+    q.addBindValue(timestamp(run.at));
+    q.addBindValue(text(run.agentId));
+    q.addBindValue(text(run.providerId));
+    q.addBindValue(text(run.model));
+    q.addBindValue(text(run.roleId));
+    q.addBindValue(text(run.roomId));
+    q.addBindValue(text(run.taskId));
+    q.addBindValue(text(run.outcome));
+    q.addBindValue(run.turns);
+    q.addBindValue(run.inputTokens);
+    q.addBindValue(run.outputTokens);
+    q.addBindValue(toMicros(run.costUsd));
+    q.addBindValue(run.seconds);
+    if (!q.exec()) {
+        if (error)
+            *error = q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+QList<RunStats> runStats(const QString& connection, const char* groupColumns, bool byModel)
+{
+    QList<RunStats> list;
+    QSqlQuery q(QSqlDatabase::database(connection));
+    const QString sql = QStringLiteral("SELECT %1, COUNT(*),"
+                                       " SUM(outcome = 'completed'), SUM(outcome = 'blocked'),"
+                                       " SUM(outcome = 'failed'), SUM(outcome = 'stopped'),"
+                                       " SUM(cost_micros), SUM(turns), SUM(seconds)"
+                                       " FROM runs GROUP BY %1 ORDER BY COUNT(*) DESC")
+                            .arg(QLatin1String(groupColumns));
+    if (!q.exec(sql))
+        return list;
+    while (q.next()) {
+        RunStats s;
+        int c = 0;
+        if (byModel)
+            s.providerId = q.value(c++).toString();
+        s.key = q.value(c++).toString();
+        s.runs = q.value(c++).toInt();
+        s.completed = q.value(c++).toInt();
+        s.blocked = q.value(c++).toInt();
+        s.failed = q.value(c++).toInt();
+        s.stopped = q.value(c++).toInt();
+        s.costUsd = static_cast<double>(q.value(c++).toLongLong()) / 1'000'000.0;
+        s.turns = q.value(c++).toLongLong();
+        s.seconds = q.value(c++).toLongLong();
+        list << s;
+    }
+    return list;
+}
+
+} // namespace
+
+QList<RunStats> SpendLedger::runStatsByModel() const
+{
+    return isOpen() ? runStats(m_connectionName, "provider, model", true) : QList<RunStats>();
+}
+
+QList<RunStats> SpendLedger::runStatsByAgent() const
+{
+    return isOpen() ? runStats(m_connectionName, "agent", false) : QList<RunStats>();
+}
+
+QList<RunRecord> SpendLedger::recentRuns(int limit) const
+{
+    QList<RunRecord> list;
+    if (!isOpen())
+        return list;
+    QSqlQuery q(QSqlDatabase::database(m_connectionName));
+    q.prepare(QStringLiteral(
+        "SELECT at, agent, provider, model, role, room, task, outcome, turns, input_tokens,"
+        " output_tokens, cost_micros, seconds FROM runs ORDER BY id DESC LIMIT ?"));
+    q.addBindValue(qMax(1, limit));
+    if (!q.exec())
+        return list;
+    while (q.next()) {
+        RunRecord r;
+        r.at = QDateTime::fromString(q.value(0).toString(), Qt::ISODateWithMs).toUTC();
+        r.agentId = q.value(1).toString();
+        r.providerId = q.value(2).toString();
+        r.model = q.value(3).toString();
+        r.roleId = q.value(4).toString();
+        r.roomId = q.value(5).toString();
+        r.taskId = q.value(6).toString();
+        r.outcome = q.value(7).toString();
+        r.turns = q.value(8).toInt();
+        r.inputTokens = q.value(9).toLongLong();
+        r.outputTokens = q.value(10).toLongLong();
+        r.costUsd = fromMicros(q.value(11).toLongLong());
+        r.seconds = q.value(12).toInt();
+        list << r;
+    }
+    return list;
 }
 
 } // namespace thunderhead::core

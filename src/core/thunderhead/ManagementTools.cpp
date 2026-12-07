@@ -6,6 +6,8 @@
 #include "core/model/Topology.h"
 #include "core/model/Workspace.h"
 #include "core/persistence/WorkspaceStore.h"
+#include "core/providers/ModelCatalog.h"
+#include "core/providers/ProviderHealth.h"
 #include "core/providers/ProviderRegistry.h"
 #include "core/runtime/ActivityMonitor.h"
 #include "core/runtime/RuntimeManager.h"
@@ -13,6 +15,7 @@
 #include "core/safety/PermissionEnforcer.h"
 #include "core/spending/SpendLedger.h"
 #include "core/thunderhead/PermissionBridge.h"
+#include "core/thunderhead/TaskScheduler.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -97,6 +100,31 @@ QJsonObject profileJson(const PermissionProfile& p)
 
 } // namespace
 
+namespace {
+
+QJsonObject statsJson(const RunStats& s)
+{
+    QJsonObject o { { QStringLiteral("runs"), s.runs },
+        { QStringLiteral("completed"), s.completed }, { QStringLiteral("blocked"), s.blocked },
+        { QStringLiteral("failed"), s.failed } };
+    if (s.runs > 0) {
+        o.insert(QStringLiteral("avg_turns"), qRound(10.0 * double(s.turns) / s.runs) / 10.0);
+        if (s.costUsd > 0)
+            o.insert(QStringLiteral("avg_cost_usd"), s.costUsd / s.runs);
+        o.insert(QStringLiteral("avg_seconds"), static_cast<int>(s.seconds / s.runs));
+    }
+    return o;
+}
+
+const QStringList& roleToolNames()
+{
+    static const QStringList names = { QStringLiteral("read_file"), QStringLiteral("list_dir"),
+        QStringLiteral("write_file"), QStringLiteral("run_command"), QStringLiteral("git") };
+    return names;
+}
+
+} // namespace
+
 ManagementTools::ManagementTools(const ThunderheadContext& context, QObject* parent)
     : QObject(parent)
     , m_ctx(context)
@@ -151,10 +179,15 @@ void ManagementTools::registerOn(McpServer& server)
         tr("Add a task to a project's board (status todo). Write the description so "
            "an agent can do it without asking: what to make, where, how to check "
            "it."),
-        schema({ { QStringLiteral("room"), text(tr("Room id or name")) },
-                   { QStringLiteral("title"), text(tr("Short title")) },
-                   { QStringLiteral("description"), text(tr("What exactly to do")) },
-                   { QStringLiteral("assignee"), text(tr("Agent id or name (optional)")) } },
+        schema(
+            { { QStringLiteral("room"), text(tr("Room id or name")) },
+                { QStringLiteral("title"), text(tr("Short title")) },
+                { QStringLiteral("description"), text(tr("What exactly to do")) },
+                { QStringLiteral("assignee"), text(tr("Agent id or name (optional)")) },
+                { QStringLiteral("after"), list(tr("Task ids that must be done first (a chain)")) },
+                { QStringLiteral("start"),
+                    flag(tr("Start it now, or (with \"after\") by itself as soon as those "
+                            "are done. Needs an assignee. Default false.")) } },
             { QStringLiteral("room"), QStringLiteral("title") }),
         &ManagementTools::createTask);
     add("update_task",
@@ -166,13 +199,15 @@ void ManagementTools::registerOn(McpServer& server)
                    { QStringLiteral("description"), text(tr("New description")) },
                    { QStringLiteral("status"), text(statuses) },
                    { QStringLiteral("assignee"), text(tr("Agent id or name; empty to unassign")) },
-                   { QStringLiteral("result"), text(tr("Result summary")) } },
+                   { QStringLiteral("result"), text(tr("Result summary")) },
+                   { QStringLiteral("after"), list(tr("Task ids that must be done first")) } },
             { QStringLiteral("task") }),
         &ManagementTools::updateTask);
     add("assign_task",
         tr("Give a task to an agent and (by default) start it working. The agent walks to the "
-           "task's room first if it is elsewhere. You are told when the task finishes or is "
-           "blocked; do not poll."),
+           "task's room first if it is elsewhere, and its model server is checked first. If the "
+           "task waits for others (\"after\"), it starts by itself once they are done. You are "
+           "told when a task fails or is blocked, and when a chain ends; do not poll."),
         schema({ { QStringLiteral("task"), text(tr("Task id")) },
                    { QStringLiteral("agent"), text(tr("Agent id or name")) },
                    { QStringLiteral("start"), flag(tr("Start now (default true)")) } },
@@ -189,16 +224,20 @@ void ManagementTools::registerOn(McpServer& server)
             { QStringLiteral("agent"), QStringLiteral("room") }),
         &ManagementTools::moveAgent);
     add("create_agent",
-        tr("Add an agent to a project's team. Roles: coder, tester, reviewer, researcher. "
-           "Providers: see list_workspace (local ones cost nothing). Commands it may run without "
-           "asking and git actions are optional; giving them asks the user."),
+        tr("Add an agent to a project's team, on the model you judge best for its work (see "
+           "list_models: prefer the smallest model that can do the job). Roles: see "
+           "list_workspace, or make one with create_role. Commands it may run without asking, "
+           "git actions and a daily spending limit (for paid providers) are optional; giving "
+           "them asks the user once."),
         schema({ { QStringLiteral("room"), text(tr("Room id or name")) },
                    { QStringLiteral("name"), text(tr("A short name")) },
                    { QStringLiteral("role"), text(tr("Role id")) },
                    { QStringLiteral("provider"), text(tr("Provider id, e.g. ollama")) },
                    { QStringLiteral("model"), text(tr("Model; empty for the provider default")) },
                    { QStringLiteral("commands"), list(tr("Programs it may run, e.g. pytest")) },
-                   { QStringLiteral("git_actions"), list(tr("e.g. status, diff, add, commit")) } },
+                   { QStringLiteral("git_actions"), list(tr("e.g. status, diff, add, commit")) },
+                   { QStringLiteral("daily_spend_limit_usd"),
+                       number(tr("Paid usage per day for this agent (paid providers only)")) } },
             { QStringLiteral("room"), QStringLiteral("name"), QStringLiteral("role"),
                 QStringLiteral("provider") }),
         &ManagementTools::createAgent);
@@ -268,6 +307,49 @@ void ManagementTools::registerOn(McpServer& server)
     add("report_to_user", tr("Post a short status update in the user's chat."),
         schema({ { QStringLiteral("text"), text(tr("The update")) } }, { QStringLiteral("text") }),
         &ManagementTools::reportToUser);
+    add("list_models",
+        tr("The models agents can run on, per provider: whether the server is up, local or paid, "
+           "price per million tokens, the provider's daily budget and today's spending, size, "
+           "context, tool support, the user's notes, your own ratings, and how each model's "
+           "past runs went (completed, blocked, failed, average cost and turns). Use it to give "
+           "each task the smallest model that can do it. \"refresh\" re-checks the servers."),
+        schema({ { QStringLiteral("provider"), text(tr("Only this provider (optional)")) },
+            { QStringLiteral("refresh"), flag(tr("Ask the servers again (default false)")) },
+            { QStringLiteral("all"),
+                flag(tr("Also list every model name a provider offers (default false)")) } }),
+        &ManagementTools::listModels);
+    add("rate_model",
+        tr("Record your judgment of a model: its tier (small, medium, large or frontier) and "
+           "what it is good or bad at, from what you have seen. Shown in list_models later. "
+           "Prices are the user's to set."),
+        schema({ { QStringLiteral("provider"), text(tr("Provider id")) },
+                   { QStringLiteral("model"), text(tr("Model name")) },
+                   { QStringLiteral("tier"), text(tr("small, medium, large or frontier")) },
+                   { QStringLiteral("assessment"), text(tr("A sentence or two")) } },
+            { QStringLiteral("provider"), QStringLiteral("model"), QStringLiteral("assessment") }),
+        &ManagementTools::rateModel);
+    add("check_providers",
+        tr("Check now whether model servers answer and have the agents' models (local servers "
+           "are also checked before every task starts). Use it after the user says a server is "
+           "running again."),
+        schema({ { QStringLiteral("provider"), text(tr("Only this provider (optional)")) } }),
+        &ManagementTools::checkProviders);
+    add("create_role",
+        tr("Define a new kind of agent: a role with its own instructions and tools (read_file, "
+           "list_dir, write_file, run_command, git). Tools here are what it can try; what it may "
+           "do without asking is still its permissions."),
+        schema({ { QStringLiteral("name"), text(tr("e.g. Doc writer")) },
+                   { QStringLiteral("prompt"), text(tr("Its standing instructions")) },
+                   { QStringLiteral("tools"), list(tr("Its tools")) } },
+            { QStringLiteral("name"), QStringLiteral("prompt"), QStringLiteral("tools") }),
+        &ManagementTools::createRole);
+    add("update_role", tr("Change a role's name, instructions or tools."),
+        schema({ { QStringLiteral("role"), text(tr("Role id or name")) },
+                   { QStringLiteral("name"), text(tr("New name")) },
+                   { QStringLiteral("prompt"), text(tr("New instructions")) },
+                   { QStringLiteral("tools"), list(tr("New tools")) } },
+            { QStringLiteral("role") }),
+        &ManagementTools::updateRole);
 
     McpTool approve;
     approve.name = QString::fromLatin1(kApproveTool);
@@ -349,26 +431,66 @@ bool ManagementTools::refuseIfPaused(McpCall* call) const
     return false;
 }
 
-bool ManagementTools::moveAgentTo(const Agent& agent, const QString& roomId, QString* error)
+QStringList ManagementTools::resolveTasks(const QJsonValue& keys, QString* error) const
 {
-    if (agent.roomId == roomId)
-        return true;
-    if (m_ctx.runtime && m_ctx.runtime->isRunning(agent.id)) {
-        *error = tr("%1 is working on a task; stop it first.").arg(agent.name);
-        return false;
+    QStringList ids;
+    for (const QString& key : stringList(keys)) {
+        const Task* t = findTask(key);
+        if (!t) {
+            *error = tr("There is no task \"%1\".").arg(key);
+            return {};
+        }
+        if (!ids.contains(t->id))
+            ids << t->id;
     }
-    if (roomRoute(*m_ctx.workspace, agent.roomId, roomId).isEmpty()) {
-        *error = tr("There is no open hallway route from %1's room to that room.").arg(agent.name);
-        return false;
+    return ids;
+}
+
+void ManagementTools::startOrQueue(McpCall* call, const QString& taskId, const QString& prefix)
+{
+    const Task* task = m_ctx.workspace->task(taskId);
+    const Agent* agent = task ? m_ctx.workspace->agent(task->assigneeId) : nullptr;
+    if (!task || !agent)
+        return call->fail(prefix + tr("It has no agent to start it."));
+    if (!m_ctx.scheduler)
+        return call->fail(prefix + tr("Agents cannot run right now."));
+
+    const bool waitsForTasks = !m_ctx.scheduler->dependenciesDone(taskId);
+    const bool agentBusy = m_ctx.runtime && m_ctx.runtime->isRunning(agent->id);
+    if (waitsForTasks || agentBusy) {
+        // Queued: the app starts it once the others are done and the agent
+        // is free.
+        Task queued = *task;
+        queued.startWhenReady = true;
+        if (queued.status != TaskStatus::Todo)
+            queued.status = TaskStatus::Todo;
+        QString error;
+        if (!m_ctx.workspace->updateTask(queued, &error))
+            return call->fail(prefix + error);
+        QStringList waits;
+        for (const QString& dep : queued.dependsOn) {
+            const Task* d = m_ctx.workspace->task(dep);
+            if (d && d->status != TaskStatus::Done)
+                waits << QStringLiteral("\"%1\"").arg(d->title);
+        }
+        if (agentBusy)
+            waits << tr("its current task");
+        return call->finish(prefix
+            + tr("%1 starts it by itself once %2 %3 done; you are not woken in between unless "
+                 "something fails.")
+                  .arg(agent->name, waits.join(QStringLiteral(", ")),
+                      waits.size() == 1 ? tr("is") : tr("are")));
     }
-    const QString from = agent.roomId;
-    Agent moved = agent;
-    moved.roomId = roomId;
-    if (!m_ctx.workspace->updateAgent(moved, error))
-        return false;
-    if (m_ctx.bus)
-        m_ctx.bus->reportTransfer(moved.id, from, roomId);
-    return true;
+    QPointer<McpCall> guard(call);
+    m_ctx.scheduler->startChecked(taskId, [guard, prefix](bool started, const QString& message) {
+        if (!guard)
+            return;
+        if (started)
+            guard->finish(prefix + message + QLatin1Char(' ')
+                + tr("You will be told if it fails or is blocked, and when the work is done."));
+        else
+            guard->fail(prefix + message);
+    });
 }
 
 void ManagementTools::askUser(McpCall* call, ActionRequest action, const QString& reason, Then then)
@@ -427,6 +549,10 @@ QJsonObject ManagementTools::workspaceSummary() const
                 task.insert(QStringLiteral("assignee"), t.assigneeId);
             if (!t.resultSummary.isEmpty())
                 task.insert(QStringLiteral("result"), t.resultSummary.left(300));
+            if (!t.dependsOn.isEmpty())
+                task.insert(QStringLiteral("after"), QJsonArray::fromStringList(t.dependsOn));
+            if (t.startWhenReady)
+                task.insert(QStringLiteral("starts_when_ready"), true);
             tasks.append(task);
         }
         QJsonArray agents;
@@ -446,6 +572,11 @@ QJsonObject ManagementTools::workspaceSummary() const
         rooms.append(r);
     }
 
+    QHash<QString, RunStats> track;
+    if (m_ctx.ledger) {
+        for (const RunStats& s : m_ctx.ledger->runStatsByAgent())
+            track.insert(s.key, s);
+    }
     QJsonArray agents;
     for (const Agent& a : ws.agents()) {
         QJsonObject agent { { QStringLiteral("id"), a.id }, { QStringLiteral("name"), a.name },
@@ -459,6 +590,8 @@ QJsonObject ManagementTools::workspaceSummary() const
             agent.insert(QStringLiteral("state"), nameOf(m_ctx.monitor->activity(a.id).state));
         if (m_ctx.runtime && m_ctx.runtime->isRunning(a.id))
             agent.insert(QStringLiteral("working_on"), m_ctx.runtime->runningTask(a.id));
+        if (const RunStats s = track.value(a.id); s.runs > 0)
+            agent.insert(QStringLiteral("track_record"), statsJson(s));
         agents.append(agent);
     }
 
@@ -466,18 +599,28 @@ QJsonObject ManagementTools::workspaceSummary() const
     for (const Role& role : ws.roles()) {
         roles.append(
             QJsonObject { { QStringLiteral("id"), role.id }, { QStringLiteral("name"), role.name },
-                { QStringLiteral("tools"), QJsonArray::fromStringList(role.defaultTools) } });
+                { QStringLiteral("tools"), QJsonArray::fromStringList(role.defaultTools) },
+                { QStringLiteral("instructions"), role.systemPrompt.left(160) } });
     }
 
     QJsonArray providers;
     if (m_ctx.providers) {
         for (const ProviderConfig& p : m_ctx.providers->providers()) {
-            providers.append(QJsonObject { { QStringLiteral("id"), p.id },
+            QJsonObject po { { QStringLiteral("id"), p.id },
                 { QStringLiteral("name"), p.displayName },
                 { QStringLiteral("billing"), nameOf(p.billing) },
                 { QStringLiteral("enabled"), p.enabled },
                 { QStringLiteral("default_model"), p.defaultModel },
-                { QStringLiteral("parallel"), p.maxConcurrent } });
+                { QStringLiteral("parallel"), p.maxConcurrent } };
+            if (m_ctx.health)
+                po.insert(QStringLiteral("status"), nameOf(m_ctx.health->status(p.id).state));
+            if (p.billing == BillingKind::ApiKey) {
+                po.insert(QStringLiteral("daily_budget_usd"), p.dailyBudgetUsd);
+                if (m_ctx.ledger)
+                    po.insert(QStringLiteral("spent_today_usd"),
+                        m_ctx.ledger->spentTodayByProviderUsd(p.id));
+            }
+            providers.append(po);
         }
     }
 
@@ -559,11 +702,21 @@ void ManagementTools::createTask(McpCall* call)
         task.assigneeId = agent->id;
     }
     QString error;
+    task.dependsOn = resolveTasks(call->arguments().value(QStringLiteral("after")), &error);
+    if (!error.isEmpty())
+        return call->fail(error);
+    const bool start = call->arguments().value(QStringLiteral("start")).toBool(false);
+    if (start && task.assigneeId.isEmpty())
+        return call->fail(tr("To start it, give it an assignee."));
     if (!m_ctx.workspace->addTask(task, &error))
         return call->fail(error);
-    call->finish(compact({ { QStringLiteral("id"), task.id },
-        { QStringLiteral("message"),
-            tr("Added \"%1\" to %2's board.").arg(task.title, room->name) } }));
+    const QString added = compact({ { QStringLiteral("id"), task.id },
+                              { QStringLiteral("message"),
+                                  tr("Added \"%1\" to %2's board.").arg(task.title, room->name) } })
+        + QLatin1Char('\n');
+    if (!start)
+        return call->finish(added);
+    startOrQueue(call, task.id, added);
 }
 
 void ManagementTools::updateTask(McpCall* call)
@@ -602,6 +755,11 @@ void ManagementTools::updateTask(McpCall* call)
         task.assigneeId = id;
     }
     QString error;
+    if (a.contains(QStringLiteral("after"))) {
+        task.dependsOn = resolveTasks(a.value(QStringLiteral("after")), &error);
+        if (!error.isEmpty())
+            return call->fail(error);
+    }
     if (!m_ctx.workspace->updateTask(task, &error))
         return call->fail(error);
     call->finish(tr("Updated \"%1\".").arg(task.title));
@@ -619,12 +777,10 @@ void ManagementTools::assignTask(McpCall* call)
         return call->fail(tr("There is no agent \"%1\".").arg(arg(call, "agent")));
     const QString taskId = found->id;
     const QString agentId = agent->id;
-    if (m_ctx.runtime && m_ctx.runtime->isRunning(agentId))
-        return call->fail(tr("%1 is already working on a task.").arg(agent->name));
+    if (m_ctx.runtime && m_ctx.runtime->runningTask(agentId) == taskId)
+        return call->fail(tr("%1 is already working on this task.").arg(agent->name));
 
     QString error;
-    if (!moveAgentTo(*agent, found->roomId, &error))
-        return call->fail(error);
     Task task = *m_ctx.workspace->task(taskId);
     task.assigneeId = agentId;
     if (task.status == TaskStatus::Backlog || task.status == TaskStatus::Blocked
@@ -637,13 +793,7 @@ void ManagementTools::assignTask(McpCall* call)
     const bool start = call->arguments().value(QStringLiteral("start")).toBool(true);
     if (!start)
         return call->finish(tr("Assigned \"%1\" to %2.").arg(task.title, name));
-    if (!m_ctx.runtime)
-        return call->fail(tr("Agents cannot run right now."));
-    if (!m_ctx.runtime->startTask(taskId, &error))
-        return call->fail(
-            tr("Assigned \"%1\" to %2, but it could not start: %3").arg(task.title, name, error));
-    call->finish(
-        tr("%1 started on \"%2\". You will be told when it finishes.").arg(name, task.title));
+    startOrQueue(call, taskId, tr("Assigned \"%1\" to %2. ").arg(task.title, name));
 }
 
 void ManagementTools::stopAgent(McpCall* call)
@@ -673,7 +823,9 @@ void ManagementTools::moveAgent(McpCall* call)
     const QString name = agent->name;
     const QString roomName = room->name;
     QString error;
-    if (!moveAgentTo(*agent, room->id, &error))
+    if (!m_ctx.scheduler)
+        return call->fail(tr("Agents cannot move right now."));
+    if (!m_ctx.scheduler->moveAgentTo(*agent, room->id, &error))
         return call->fail(error);
     call->finish(tr("%1 is on the way to %2.").arg(name, roomName));
 }
@@ -697,9 +849,23 @@ void ManagementTools::createAgent(McpCall* call)
         return call->fail(tr("There is no provider \"%1\".").arg(providerId));
     if (!provider->enabled)
         return call->fail(tr("The provider %1 is turned off.").arg(provider->displayName));
-    if (provider->billing == BillingKind::ApiKey)
-        return call->fail(tr("Agents on pay-per-use API keys arrive after v1; use a local "
-                             "provider or Claude Code."));
+    if (provider->billing == BillingKind::ApiKey
+        && provider->kind != ProviderKind::OpenAICompatible)
+        return call->fail(
+            tr("Agents on %1 with an API key are not supported yet.").arg(provider->displayName));
+    if (provider->billing == BillingKind::ApiKey && !provider->hasStoredKey)
+        return call->fail(tr("No API key is saved for %1; the user can add one in Settings → "
+                             "Providers.")
+                              .arg(provider->displayName));
+    const QString model = ModelCatalog::effectiveModel(*provider, arg(call, "model"));
+    if (model.isEmpty() && provider->kind == ProviderKind::OpenAICompatible)
+        return call->fail(
+            tr("%1 has no default model; name one (see list_models).").arg(provider->displayName));
+    if (const ModelInfo* info = m_ctx.catalog ? m_ctx.catalog->model(provider->id, model) : nullptr;
+        info && info->tools == ModelInfo::Tools::No)
+        return call->fail(tr("%1 cannot call tools, and agents work through tools. Pick another "
+                             "model.")
+                              .arg(model));
 
     Agent agent;
     agent.name = arg(call, "name");
@@ -720,6 +886,8 @@ void ManagementTools::createAgent(McpCall* call)
         if (!wanted.gitActions.contains(g))
             wanted.gitActions << g;
     }
+    wanted.spendLimitUsd
+        = qMax(0.0, call->arguments().value(QStringLiteral("daily_spend_limit_usd")).toDouble());
     const QString created = compact({ { QStringLiteral("id"), agent.id },
         { QStringLiteral("message"),
             tr("%1 joined %2 as a %3 on %4.")
@@ -998,6 +1166,261 @@ void ManagementTools::reportToUser(McpCall* call)
     if (m_ctx.reportToUser)
         m_ctx.reportToUser(message);
     call->finish(tr("Posted."));
+}
+
+// ------------------------------------------------------------------ Models
+
+QJsonObject ManagementTools::modelsJson(const QString& providerFilter, bool all) const
+{
+    QHash<QString, RunStats> stats; // "provider\nmodel"
+    if (m_ctx.ledger) {
+        for (const RunStats& s : m_ctx.ledger->runStatsByModel())
+            stats.insert(s.providerId + QLatin1Char('\n') + s.key, s);
+    }
+    QJsonArray providers;
+    if (!m_ctx.providers)
+        return {};
+    for (const ProviderConfig& p : m_ctx.providers->providers()) {
+        if (!providerFilter.isEmpty() && p.id != providerFilter)
+            continue;
+        QJsonObject po { { QStringLiteral("id"), p.id }, { QStringLiteral("name"), p.displayName },
+            { QStringLiteral("billing"), nameOf(p.billing) },
+            { QStringLiteral("enabled"), p.enabled },
+            { QStringLiteral("parallel"), p.maxConcurrent } };
+        if (!p.defaultModel.isEmpty())
+            po.insert(QStringLiteral("default_model"), p.defaultModel);
+        if (p.billing == BillingKind::ApiKey) {
+            po.insert(QStringLiteral("key_saved"), p.hasStoredKey);
+            po.insert(QStringLiteral("daily_budget_usd"), p.dailyBudgetUsd);
+            if (m_ctx.ledger)
+                po.insert(
+                    QStringLiteral("spent_today_usd"), m_ctx.ledger->spentTodayByProviderUsd(p.id));
+        }
+        if (m_ctx.health) {
+            const ProviderStatus status = m_ctx.health->status(p.id);
+            po.insert(QStringLiteral("status"), nameOf(status.state));
+            if (!status.detail.isEmpty() && !status.usable())
+                po.insert(QStringLiteral("status_detail"), status.detail);
+        }
+
+        // The models worth showing: in use, rated, priced, with a history, or
+        // (for local servers) installed. The rest only by name, on request.
+        QStringList inUse;
+        for (const Agent& a : m_ctx.workspace->agents()) {
+            if (a.provider.providerId == p.id)
+                inUse << ModelCatalog::effectiveModel(p, a.provider.model);
+        }
+        QJsonArray models;
+        QStringList others;
+        const QList<ModelInfo> known
+            = m_ctx.catalog ? m_ctx.catalog->modelsOf(p.id) : QList<ModelInfo>();
+        for (const ModelInfo& m : known) {
+            const RunStats st = stats.value(p.id + QLatin1Char('\n') + m.model);
+            const bool interesting = inUse.contains(m.model) || !m.tier.isEmpty()
+                || !m.notes.isEmpty() || !m.assessment.isEmpty() || m.hasPrice() || st.runs > 0
+                || (p.billing != BillingKind::ApiKey && m.installed);
+            if (!interesting) {
+                others << m.model;
+                continue;
+            }
+            QJsonObject mo { { QStringLiteral("model"), m.model },
+                { QStringLiteral("tools"), nameOf(m.tools) } };
+            if (!m.installed)
+                mo.insert(QStringLiteral("available"), false);
+            if (!m.tier.isEmpty())
+                mo.insert(QStringLiteral("tier"), m.tier);
+            if (p.billing == BillingKind::ApiKey) {
+                if (m.hasPrice()) {
+                    mo.insert(QStringLiteral("usd_per_mtok_in"), m.inputPerMTokUsd);
+                    mo.insert(QStringLiteral("usd_per_mtok_out"), m.outputPerMTokUsd);
+                } else {
+                    mo.insert(QStringLiteral("price"), QStringLiteral("not set"));
+                }
+            }
+            if (m.contextTokens > 0)
+                mo.insert(QStringLiteral("context_tokens"), m.contextTokens);
+            if (!m.parameterSize.isEmpty())
+                mo.insert(QStringLiteral("size"), m.parameterSize);
+            if (!m.quantization.isEmpty())
+                mo.insert(QStringLiteral("quantization"), m.quantization);
+            if (!m.notes.isEmpty())
+                mo.insert(QStringLiteral("user_notes"), m.notes);
+            if (!m.assessment.isEmpty())
+                mo.insert(QStringLiteral("your_assessment"), m.assessment);
+            if (inUse.contains(m.model))
+                mo.insert(QStringLiteral("used_by_agents"), true);
+            if (st.runs > 0)
+                mo.insert(QStringLiteral("track_record"), statsJson(st));
+            models.append(mo);
+        }
+        po.insert(QStringLiteral("models"), models);
+        if (!others.isEmpty()) {
+            if (all)
+                po.insert(
+                    QStringLiteral("other_models"), QJsonArray::fromStringList(others.mid(0, 300)));
+            else
+                po.insert(QStringLiteral("other_models_count"), static_cast<int>(others.size()));
+        }
+        providers.append(po);
+    }
+    return { { QStringLiteral("providers"), providers } };
+}
+
+void ManagementTools::listModels(McpCall* call)
+{
+    const QString filter = arg(call, "provider");
+    if (!filter.isEmpty() && (!m_ctx.providers || !m_ctx.providers->provider(filter)))
+        return call->fail(tr("There is no provider \"%1\".").arg(filter));
+    const bool all = call->arguments().value(QStringLiteral("all")).toBool(false);
+    const bool refresh = call->arguments().value(QStringLiteral("refresh")).toBool(false);
+    if (!refresh || !m_ctx.health)
+        return call->finish(compact(modelsJson(filter, all)));
+    QStringList ids;
+    for (const ProviderConfig& p : m_ctx.providers->providers()) {
+        if (p.enabled && p.kind == ProviderKind::OpenAICompatible
+            && (filter.isEmpty() || p.id == filter))
+            ids << p.id;
+    }
+    QPointer<McpCall> guard(call);
+    QPointer<ManagementTools> self(this);
+    m_ctx.health->checkAll(ids, true, [guard, self, filter, all](const auto&) {
+        if (guard && self)
+            guard->finish(compact(self->modelsJson(filter, all)));
+    });
+}
+
+void ManagementTools::rateModel(McpCall* call)
+{
+    if (!m_ctx.catalog)
+        return call->fail(tr("The model catalog is not available."));
+    const QString providerId = arg(call, "provider");
+    if (!m_ctx.providers || !m_ctx.providers->provider(providerId))
+        return call->fail(tr("There is no provider \"%1\".").arg(providerId));
+    QString error;
+    if (!m_ctx.catalog->setAssessment(providerId, arg(call, "model"), arg(call, "tier").toLower(),
+            arg(call, "assessment"), &error))
+        return call->fail(error);
+    call->finish(tr("Noted for %1.").arg(arg(call, "model")));
+}
+
+void ManagementTools::checkProviders(McpCall* call)
+{
+    if (!m_ctx.health || !m_ctx.providers)
+        return call->fail(tr("Provider checks are not available."));
+    const QString filter = arg(call, "provider");
+    QStringList ids;
+    for (const ProviderConfig& p : m_ctx.providers->providers()) {
+        if (p.enabled && (filter.isEmpty() || p.id == filter))
+            ids << p.id;
+    }
+    if (ids.isEmpty())
+        return call->fail(tr("There is no enabled provider \"%1\".").arg(filter));
+    QPointer<McpCall> guard(call);
+    QPointer<ManagementTools> self(this);
+    m_ctx.health->checkAll(ids, true, [guard, self](const QHash<QString, ProviderStatus>& results) {
+        if (!guard || !self)
+            return;
+        QJsonArray entries;
+        for (auto it = results.cbegin(); it != results.cend(); ++it) {
+            const ProviderConfig* p = self->m_ctx.providers->provider(it.key());
+            QJsonObject o { { QStringLiteral("provider"), it.key() },
+                { QStringLiteral("status"), nameOf(it.value().state) } };
+            if (!it.value().detail.isEmpty())
+                o.insert(QStringLiteral("detail"), it.value().detail);
+            // Agents whose model this server lacks.
+            QJsonArray problems;
+            for (const Agent& a : self->m_ctx.workspace->agents()) {
+                if (!p || a.provider.providerId != p->id || p->billing == BillingKind::ApiKey)
+                    continue;
+                const QString why = ProviderHealth::problemFor(
+                    it.value(), p->displayName, ModelCatalog::effectiveModel(*p, a.provider.model));
+                if (!why.isEmpty() && it.value().usable())
+                    problems.append(QStringLiteral("%1: %2").arg(a.name, why));
+            }
+            if (!problems.isEmpty())
+                o.insert(QStringLiteral("agent_problems"), problems);
+            entries.append(o);
+        }
+        guard->finish(QString::fromUtf8(QJsonDocument(entries).toJson(QJsonDocument::Compact)));
+    });
+}
+
+// ------------------------------------------------------------------ Roles
+
+void ManagementTools::createRole(McpCall* call)
+{
+    if (refuseIfPaused(call))
+        return;
+    Role role;
+    role.name = arg(call, "name");
+    role.systemPrompt = call->arguments().value(QStringLiteral("prompt")).toString().trimmed();
+    role.defaultTools = stringList(call->arguments().value(QStringLiteral("tools")));
+    if (role.name.isEmpty() || role.systemPrompt.isEmpty())
+        return call->fail(tr("A role needs a name and instructions."));
+    if (role.systemPrompt.size() > 4000)
+        return call->fail(tr("Keep the instructions under 4000 characters."));
+    for (const QString& tool : std::as_const(role.defaultTools)) {
+        if (!roleToolNames().contains(tool))
+            return call->fail(tr("Unknown tool \"%1\"; use %2.")
+                                  .arg(tool, roleToolNames().join(QStringLiteral(", "))));
+    }
+    // A readable id from the name: "Doc writer" -> "doc-writer".
+    QString base;
+    for (const QChar c : role.name.toLower()) {
+        if (c.isLetterOrNumber() && c.unicode() < 128)
+            base += c;
+        else if (!base.endsWith(QLatin1Char('-')))
+            base += QLatin1Char('-');
+    }
+    while (base.endsWith(QLatin1Char('-')))
+        base.chop(1);
+    if (base.isEmpty())
+        base = QStringLiteral("role");
+    base = base.left(48);
+    role.id = base;
+    for (int n = 2; m_ctx.workspace->role(role.id); ++n)
+        role.id = QStringLiteral("%1-%2").arg(base).arg(n);
+    QString error;
+    if (!m_ctx.workspace->addRole(role, &error))
+        return call->fail(error);
+    call->finish(compact({ { QStringLiteral("id"), role.id },
+        { QStringLiteral("message"), tr("Created the role \"%1\".").arg(role.name) } }));
+}
+
+void ManagementTools::updateRole(McpCall* call)
+{
+    if (refuseIfPaused(call))
+        return;
+    const QString key = arg(call, "role");
+    const Role* found = m_ctx.workspace->role(key);
+    if (!found) {
+        for (const Role& r : m_ctx.workspace->roles()) {
+            if (r.name.compare(key, Qt::CaseInsensitive) == 0)
+                found = &r;
+        }
+    }
+    if (!found)
+        return call->fail(tr("There is no role \"%1\".").arg(key));
+    Role role = *found;
+    const QJsonObject& a = call->arguments();
+    if (!arg(call, "name").isEmpty())
+        role.name = arg(call, "name");
+    if (a.contains(QStringLiteral("prompt"))) {
+        role.systemPrompt = a.value(QStringLiteral("prompt")).toString().trimmed();
+        if (role.systemPrompt.size() > 4000)
+            return call->fail(tr("Keep the instructions under 4000 characters."));
+    }
+    if (a.contains(QStringLiteral("tools"))) {
+        role.defaultTools = stringList(a.value(QStringLiteral("tools")));
+        for (const QString& tool : std::as_const(role.defaultTools)) {
+            if (!roleToolNames().contains(tool))
+                return call->fail(tr("Unknown tool \"%1\".").arg(tool));
+        }
+    }
+    QString error;
+    if (!m_ctx.workspace->updateRole(role, &error))
+        return call->fail(error);
+    call->finish(tr("Updated the role \"%1\".").arg(role.name));
 }
 
 } // namespace thunderhead::core

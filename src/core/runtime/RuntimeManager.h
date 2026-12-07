@@ -2,6 +2,7 @@
 
 #include "core/runtime/TaskRun.h"
 
+#include <QDateTime>
 #include <QHash>
 #include <QObject>
 #include <QPointer>
@@ -15,7 +16,9 @@ class ApprovalQueue;
 class ChatProvider;
 class McpServer;
 class MessageBus;
+class ModelCatalog;
 class ProviderRegistry;
+class SecretStore;
 class SafetySwitch;
 class SpendLedger;
 class ToolRuntime;
@@ -52,6 +55,9 @@ public:
     // and the bus for messages (handed to agents when they start a task).
     void setMcpServer(McpServer* server);
     void setMessageBus(MessageBus* bus);
+    // API keys (read when a paid provider is first used) and model prices.
+    void setSecretStore(SecretStore* secrets);
+    void setModelCatalog(const ModelCatalog* catalog);
 
 signals:
     void runStarted(const QString& agentId, const QString& taskId);
@@ -75,6 +81,9 @@ private:
     QHash<QString, TaskRun*> m_runs; // by agent id
     QPointer<McpServer> m_mcp;
     QPointer<MessageBus> m_bus;
+    QPointer<SecretStore> m_secrets;
+    QPointer<const ModelCatalog> m_catalog;
+    QHash<QString, QDateTime> m_startedAt; // by agent id
 };
 
 } // namespace thunderhead::core

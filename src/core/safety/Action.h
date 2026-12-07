@@ -38,6 +38,7 @@ struct ActionRequest {
     QString gitAction; // Git: "status", "commit", "push", ...
     QString host; // Network
     double costUsd = 0.0; // Spend: estimated cost
+    QString providerId; // Spend: whose daily budget it comes out of
     QString summary; // one line for people, e.g. "Run pytest -q"
 
     // Short description for logs and approval cards.
